@@ -84,7 +84,8 @@ export function fakeBitunix({ prices = {}, settings = {}, available = 1000, noAp
     const sym0 = body.symbol || q.symbol
     if (sym0 && noApi.includes(sym0) && (path.endsWith('/trade/place_order') || path.includes('/tpsl/'))) return err(10001, API_MSG)
     if (path.endsWith('/market/tickers')) return ok(Object.entries(ex.prices).map(([symbol, p]) => ({ symbol, lastPrice: String(p), last: String(p) })))
-    if (path.endsWith('/futures/account')) return ok([{ available: String(ex.available), margin: '0', frozen: '0', crossUnrealizedPNL: '0', isolationUnrealizedPNL: '0' }])
+    // available = saldo senza posizioni; il margine delle posizioni aperte esce dal saldo libero (come sull'exchange vero)
+    if (path.endsWith('/futures/account')) { const used = ex.positions.reduce((a, p) => a + p.qty * p.entry / (p.leverage || 1), 0); return ok([{ available: String(ex.available - used), margin: String(used), frozen: '0', crossUnrealizedPNL: '0', isolationUnrealizedPNL: '0' }]) }
     if (path.endsWith('/position/get_pending_positions')) return ok(ex.positions.filter(p => !q.symbol || p.symbol === q.symbol).map(p => ({ positionId: p.positionId, symbol: p.symbol, qty: String(p.qty), side: p.side > 0 ? 'LONG' : 'SHORT', avgOpenPrice: String(p.entry), marginMode: p.marginMode, leverage: p.leverage, liqPrice: '0', ctime: p.ctime, positionMode: 'HEDGE' })))
     if (path.endsWith('/trade/get_pending_orders')) return ok({ orderList: ex.orders.filter(o => !q.symbol || o.symbol === q.symbol) })
     if (path.endsWith('/account/get_leverage_margin_mode')) return ok({ symbol: q.symbol, marginCoin: 'USDT', ...set(q.symbol) })

@@ -88,7 +88,7 @@ function DedicatedCapital({ c, s, set, mode, X = 'Bitunix' }) {
         </div>
       )}
       <div className="note" style={{ marginTop: 4 }}>
-        Dopo ogni trade chiuso il capitale dedicato si aggiorna con il risultato vero{mode === 'live' ? ` (commissioni e funding di ${X} compresi)` : ''}; il giorno dopo si lavora con il nuovo valore.{mode === 'live' ? ` Non si usa mai più del saldo disponibile su ${X}.` : ''}
+        Dopo ogni trade chiuso il capitale dedicato si aggiorna con il risultato vero{mode === 'live' ? ` (commissioni e funding di ${X} compresi)` : ''}; il giorno dopo si lavora con il nuovo valore.{mode === 'live' ? ` Non si usa mai più del saldo totale su ${X}. Ogni trade ha lo stesso margine (la % scelta di questo capitale), anche con altre posizioni già aperte; se il saldo libero non basta per quel margine il trade si salta.` : ''}
       </div>
       <div className="note" style={{ marginTop: 4 }}>Limiti di perdita: giornaliera {s.maxDayLoss ? `${num(s.maxDayLoss)}%` : 'spenta'} · totale {s.maxTotalLoss ? `${num(s.maxTotalLoss)}%` : 'spenta'} · freno {s.brakePct ? `${num(s.brakePct)}%` : 'spento'} (si cambiano in Regole della strategia).</div>
       {c?.history?.length > 0 && (
@@ -231,7 +231,7 @@ export default function Strategy() {
   const set = (k, v) => setDraft(d => ({ ...(d || view.settings), [k]: v }))
   // capitale dedicato: la cifra nuova (non ancora salvata) diventa la partenza; altrimenti il valore attuale
   const dedNow = s?.capitalMode === 'dedicated' ? (view?.capital && view.capital.set === s.capitalDedicated ? view.capital.current : s.capitalDedicated || 0) : undefined
-  const sizeBase = view ? (mode === 'live' && s?.capitalMode === 'dedicated' ? view.platform.available ?? 0 : view.platform.balance ?? 0) : 0
+  const sizeBase = view ? view.platform.balance ?? 0 : 0 // nel Reale = saldo totale dell'exchange (equity), come il server
   const sz = useMemo(() => (s && view ? sizing(s, sizeBase, dedNow) : null), [s, view, sizeBase, dedNow])
 
   const act = async (fn, ok) => {
@@ -411,7 +411,7 @@ export default function Strategy() {
               <span>{s.capitalMode === 'percent' ? '%' : 'USDT'}</span>
             </div>
             {s.capitalMode === 'dedicated'
-              ? <span className="note">cifra di partenza · ora si usano <b className="mono" style={{ color: 'var(--text)' }}>{fmtUsd(sz.capital)} USDT</b>{dedNow > sz.capital ? (mode === 'live' ? ' (limitato al saldo disponibile)' : ' (limitato al saldo)') : ''}. Cambiandola si riparte da questa cifra.</span>
+              ? <span className="note">cifra di partenza · ora si usano <b className="mono" style={{ color: 'var(--text)' }}>{fmtUsd(sz.capital)} USDT</b>{dedNow > sz.capital ? (mode === 'live' ? ` (limitato al saldo totale su ${X})` : ' (limitato al saldo)') : ''}. Cambiandola si riparte da questa cifra.</span>
               : <span className="note">= <b className="mono" style={{ color: 'var(--text)' }}>{fmtUsd(sz.capital)} USDT</b>{s.capitalMode === 'fixed' && view.platform.balance !== null && s.capitalFixed > view.platform.balance ? ' (limitato al saldo)' : ''}</span>}
           </div>
           <MarginField s={s} set={set} sz={sz} />

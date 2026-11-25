@@ -145,7 +145,7 @@ async function strategyView(mode) {
     net: cap.current - cap.start, pct: cap.start > 0 ? (cap.current / cap.start - 1) * 100 : null,
     halted: cap.halted || null, dayStop: cap.dayStop?.day === n.date ? cap.dayStop : null, dayPnl, history: (cap.history || []).slice().reverse(),
   } : null
-  const sizeBase = live && s.capitalMode === 'dedicated' ? (platform.available ?? 0) : (platform.balance ?? 0)
+  const sizeBase = platform.balance ?? 0 // nel Reale = saldo totale dell'exchange (equity), come in openSignal
   // slittamento nel Reale: prezzo del segnale e prezzo eseguito sull'exchange, in entrata e in uscita (in % per lato).
   // Segnale = soglia d'entrata (apertura ± 1,25 × movimento) e livello d'uscita (stop, livello che segue, chiusura della candela).
   // Convenzione: negativo = peggio per te. rilevazione = soglia → prezzo letto al segnale (entrata veloce), esecuzione = prezzo letto → eseguito.

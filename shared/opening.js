@@ -149,7 +149,8 @@ export function normalizeSettings(s = {}) {
 // mode = chiave del conto (paper, live, paper:bitget, live:bitget…): il Reale di ogni exchange parte con il capitale dedicato
 export const settingsFor = (mode, raw = {}) => normalizeSettings(String(mode).split(':')[0] === 'live' && !raw?.capitalMode ? { ...raw, capitalMode: 'dedicated' } : raw)
 
-// Capitale da usare. platformBalance = saldo (nel Reale quello disponibile su Bitunix).
+// Capitale da usare. platformBalance = saldo (nel Reale il saldo totale dell'exchange, equity: non il saldo libero,
+// altrimenti ogni posizione aperta rimpicciolirebbe le successive).
 // dedicatedNow = capitale dedicato attuale; senza (Simulazione) il capitale dedicato è il saldo della simulazione.
 // Con il capitale dedicato non si usa mai più del saldo.
 export function sizing(settings, platformBalance, dedicatedNow) {

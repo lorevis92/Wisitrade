@@ -516,9 +516,11 @@ export async function openSignal(env, ctx, gate, dayPos, { sym, sig, prep, price
 
   let base = acc.balance
   if (live) {
-    // nel Reale: con il capitale dedicato mai più del saldo DISPONIBILE sull'exchange
+    // nel Reale la base è il saldo TOTALE dell'exchange (equity), anche con il capitale dedicato: ogni trade ha lo stesso
+    // margine (la % scelta del capitale dedicato), qualunque sia il numero di posizioni già aperte. Il saldo libero serve
+    // solo come protezione qui sotto (il margine del singolo trade deve starci).
     if (env.liveBalance === null) env.liveBalance = await a.account().catch(() => null)
-    base = s.capitalMode === 'dedicated' ? (env.liveBalance?.available ?? 0) : (env.liveBalance?.equity ?? 0)
+    base = env.liveBalance?.equity ?? 0
   }
   const { capital, margin, notional } = sizing(s, base, ded ? ded.current : undefined)
   if (!(margin >= 1)) { skip('capitale insufficiente'); return null }
