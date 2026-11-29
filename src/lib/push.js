@@ -27,8 +27,6 @@ export async function syncSubscription(sub) {
   if (!sub) return null
   return post('/api/push/subscribe', {
     subscription: sub.toJSON(),
-    watchlist: load('watchlist', []),
-    allAlerts: load('allAlerts', true),
     tradeAlerts: load('tradeAlerts', false),
   })
 }

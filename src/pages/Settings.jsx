@@ -5,7 +5,6 @@ import { load, save } from '../lib/store.js'
 
 export default function Settings() {
   const { pushOn, setPushOn } = useApp()
-  const [allAlerts, setAllAlerts] = useState(() => load('allAlerts', true))
   const [tradeAlerts, setTradeAlerts] = useState(() => load('tradeAlerts', false))
   const hasCode = !!load('adminCode', '')
   const [msg, setMsg] = useState(null)
@@ -21,12 +20,6 @@ export default function Settings() {
     if (pushOn) { await disablePush(); setPushOn(false); setMsg('Notifiche disattivate.') }
     else { await enablePush(); setPushOn(true); setMsg('Notifiche attive su questo dispositivo.') }
   })
-
-  const toggleAll = () => {
-    const v = !allAlerts
-    setAllAlerts(v); save('allAlerts', v)
-    currentSubscription().then(syncSubscription).catch(() => {})
-  }
 
   const toggleTrade = () => run(async () => {
     const v = !tradeAlerts
@@ -57,25 +50,13 @@ export default function Settings() {
           </button>
         )}
         <label className="toggle" style={{ marginTop: 10 }}>
-          <span>Avvisi forti su tutti gli asset<div className="note">Se lo spegni ricevi solo gli avvisi della watchlist.</div></span>
-          <input type="checkbox" checked={allAlerts} onChange={toggleAll} />
-        </label>
-        <label className="toggle">
           <span>Aperture e chiusure della strategia<div className="note">{hasCode ? 'Una notifica per ogni operazione aperta o chiusa, in Prova e in Reale.' : 'Disponibile dopo aver inserito il codice nella pagina Strategia.'}</div></span>
           <input type="checkbox" checked={tradeAlerts} disabled={busy || !hasCode} onChange={toggleTrade} />
         </label>
         {msg && <div className="note" style={{ marginTop: 8 }}>{msg}</div>}
       </div>
 
-      <div className="lab section-title">Come funzionano gli avvisi</div>
-      <div className="card">
-        <div className="kv"><span>Segnale forte (75+)</span><span className="sec">a tutti</span></div>
-        <div className="kv"><span>Segnale medio (55+)</span><span className="sec">solo watchlist</span></div>
-        <div className="kv"><span>Fine segnale</span><span className="sec">solo watchlist</span></div>
-        <div className="kv"><span>Operazioni della strategia</span><span className="sec">solo con il codice</span></div>
-        <div className="kv"><span>Controllo mercati</span><span className="sec">ogni minuto</span></div>
-        <div className="note" style={{ marginTop: 6 }}>Watchlist e preferenze restano salvate solo in questo browser.</div>
-      </div>
+      <div className="note" style={{ margin: '0 2px 12px' }}>Le notifiche arrivano solo per le operazioni della strategia (aperture, chiusure e avvisi del Reale), in Prova e in Reale. Le preferenze restano salvate solo in questo browser.</div>
 
       {hasCode && (
         <>

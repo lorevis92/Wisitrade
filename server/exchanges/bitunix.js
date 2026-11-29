@@ -3,7 +3,7 @@
 // server/bitunix.js, invariate: la sezione Bitunix funziona esattamente come prima.
 import * as bx from '../bitunix.js'
 import { ASSET_MAP } from '../../shared/assets.js'
-import { getPairs } from '../scanner.js'
+import { getPairs } from '../pairs.js'
 import { getMeta, setMeta } from '../db.js'
 import { getLimits } from '../limits.js'
 import { loadDays, dayBars } from '../archive.js'

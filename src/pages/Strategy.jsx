@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import StrategyTabs from '../components/StrategyTabs.jsx'
 import { get, post, fmtPrice, fmtUsd, fmtSigned, ago } from '../lib/api.js'
 import { load, save } from '../lib/store.js'
 import { OPTIONS, exitLevel, normalizeSettings, sizing } from '@shared/opening.js'
 import { Select, RulesCard, PresetsCard, MarginField, PositionsField, ExposureInfo, useMins, num, lab, dayFmt, hm } from '../components/StrategyForm.jsx'
-import Simulation from './Simulation.jsx'
 import CalendarOverview from '../components/CalendarOverview.jsx'
-import PositionChart from '../components/PositionChart.jsx'
+// Simulazione e grafico (libreria dei grafici) si scaricano solo quando servono: la pagina iniziale si apre prima
+const Simulation = lazy(() => import('./Simulation.jsx'))
+const PositionChart = lazy(() => import('../components/PositionChart.jsx'))
 import { LiveSphere } from '../components/Sphere.jsx'
 import { EXCHANGES, EX_LIST } from '@shared/venues.js'
 
@@ -268,7 +269,7 @@ export default function Strategy() {
       )}
     </>
   )
-  if (mode === 'sim') return <>{tabs}<Simulation onAuthError={() => { save('adminCode', ''); setAuthed(false) }} /></>
+  if (mode === 'sim') return <>{tabs}<Suspense fallback={<div className="card note">Carico la Simulazione…</div>}><Simulation onAuthError={() => { save('adminCode', ''); setAuthed(false) }} /></Suspense></>
   if (ex === 'total') return <>{tabs}<TotalView mode={mode} /></>
   if (!view) return <>{tabs}<div className="card empty">{err || 'Carico la strategia…'}</div></>
   if (view.missing) return <>{tabs}<div className="card warn">{view.why}</div></>
@@ -545,7 +546,7 @@ export default function Strategy() {
         </div>
       ) : <div className="card note">Nessuna operazione chiusa.</div>}
       {shownTrades.length > 0 && <div className="note">Tocca un'operazione (o una posizione aperta) per il grafico della sua giornata.</div>}
-      {chartId && <PositionChart id={chartId} mode={mode} onClose={() => setChartId(null)} />}
+      {chartId && <Suspense fallback={null}><PositionChart id={chartId} mode={mode} onClose={() => setChartId(null)} /></Suspense>}
 
       {skips.length > 0 && (
         <details className="card" style={{ marginTop: 12 }}>

@@ -5,7 +5,7 @@ Da questa versione la strategia Apertura USA può operare su più exchange. Oggi
 - **Bitunix**, quello di prima;
 - **Bitget**, che parte spento.
 
-Le regole restano quelle di `shared/engine.js`, uguali per tutti. Pagine RSI, Range e Livelli e ordini manuali non cambiano. La Simulazione ha un archivio e una scelta per exchange (sezione "Simulazione per exchange" qui sotto).
+Le regole restano quelle di `shared/engine.js`, uguali per tutti. La Simulazione ha un archivio e una scelta per exchange (sezione "Simulazione per exchange" qui sotto).
 
 ## Ogni exchange è un conto a sé
 

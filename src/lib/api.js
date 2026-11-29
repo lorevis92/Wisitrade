@@ -46,7 +46,6 @@ export const fmtPrice = p => {
   const d = p >= 1000 ? 1 : p >= 100 ? 2 : p >= 1 ? 3 : 5
   return p.toLocaleString('it-CH', { minimumFractionDigits: d, maximumFractionDigits: d })
 }
-export const fmtPct = v => (v === null || v === undefined ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}%`)
 export const ago = ts => {
   if (!ts) return ''
   const m = Math.round((Date.now() - ts) / 60000)
@@ -56,7 +55,5 @@ export const ago = ts => {
   if (h < 24) return `${h}h ${m % 60}m fa`
   return `${Math.floor(h / 24)}g fa`
 }
-export const timeCH = ts => new Date(ts).toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit' })
-export const dateCH = ts => new Date(ts).toLocaleDateString('it-CH', { day: '2-digit', month: 'short' })
 export const fmtUsd = (v, d = 2) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : v.toLocaleString('it-CH', { minimumFractionDigits: d, maximumFractionDigits: d }))
 export const fmtSigned = (v, d = 2) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : `${v > 0 ? '+' : ''}${fmtUsd(v, d)}`)

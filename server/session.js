@@ -19,4 +19,3 @@ export function nyInfo(ts = Date.now()) {
 }
 
 export { ny }
-export const sessionKeyFn = () => t => ny(t).date

@@ -1,53 +1,14 @@
--- Wisi Trade — schema Supabase (Postgres). Tutte le tabelle hanno prefisso wt_.
+-- Wisi Trade (strategia Apertura USA) — schema Supabase (Postgres). Tutte le tabelle hanno prefisso wt_.
+-- Pulizia facoltativa dei dati delle funzioni tolte a novembre 2026: docs/pulizia-database.md (da eseguire a mano).
 -- Incolla tutto in Supabase → SQL Editor → Run. Si può rilanciare senza perdere dati.
 -- RLS attiva senza regole: dal browser nessuno legge o scrive, solo il server (chiave service_role).
 
-create table if not exists wt_state (
-  symbol text primary key,
-  score int not null default 0,
-  data jsonb not null,
-  updated_at bigint not null
-);
-
-create table if not exists wt_signals (
-  id bigserial primary key,
-  symbol text not null,
-  type text not null,
-  direction text not null,
-  score int not null,
-  max_score int not null,
-  entry double precision not null,
-  stop double precision not null,
-  atr double precision not null,
-  started_at bigint not null,
-  ended_at bigint,
-  end_price double precision,
-  ret90 double precision,
-  mfe double precision not null default 0,
-  status text not null default 'active'
-);
-create index if not exists wt_signals_status on wt_signals (status);
-create index if not exists wt_signals_symbol on wt_signals (symbol, started_at);
-
-create table if not exists wt_context (
-  symbol text primary key,
-  data jsonb,
-  bias text not null default 'neutral',
-  next_earnings text,
-  daily_atr_pct double precision,
-  generated_at bigint not null default 0,
-  dirty boolean not null default false,
-  dirty_reason text,
-  dirty_day text
-);
-
+-- Iscrizioni alle notifiche push (avvisi delle operazioni della strategia: trade_alerts)
 create table if not exists wt_subs (
   id text primary key,
   endpoint text not null unique,
   p256dh text not null,
   auth text not null,
-  watchlist jsonb not null default '[]',
-  all_alerts boolean not null default true,
   trade_alerts boolean not null default false,
   created_at bigint not null,
   last_seen bigint not null
@@ -117,9 +78,6 @@ alter table wt_positions add column if not exists capital double precision;
 create index if not exists wt_positions_mode_day on wt_positions (mode, day);
 create index if not exists wt_positions_open on wt_positions (status);
 
-alter table wt_state enable row level security;
-alter table wt_signals enable row level security;
-alter table wt_context enable row level security;
 alter table wt_subs enable row level security;
 alter table wt_meta enable row level security;
 alter table wt_accounts enable row level security;
@@ -162,68 +120,6 @@ alter table wt_positions add column if not exists half_done boolean;           -
 alter table wt_positions add column if not exists half_px double precision;    -- prezzo della metà chiusa
 alter table wt_positions add column if not exists half_qty double precision;   -- quantità chiusa (0 = non riuscita su Bitunix)
 alter table wt_positions add column if not exists np_done boolean;             -- controllo "nessun progresso" già fatto
-
--- ---------- Registro dei setup della pagina Range (server/range-alerts.js; non distruttivo) ----------
-create table if not exists wt_range_trades (
-  id text primary key,               -- titolo:id del setup
-  symbol text not null,
-  kind text not null,                -- falso | range | breakout
-  variant text,                      -- limite | mercato (solo falso breakout)
-  range_type text not null,          -- P | B
-  side int not null,                 -- 1 long, -1 short
-  with_impulse boolean not null,     -- nella direzione dell'impulso (true) o contro (false)
-  fit text,                          -- contesto a 4 ore: a favore | contro | neutro
-  grade text,                        -- voto di qualità A | B | C
-  score int,
-  valid boolean not null,            -- rischio/rendimento fino all'ultimo target almeno quello minimo
-  created_at bigint not null,        -- chiusura della candela che ha fatto scattare il setup
-  entry double precision not null,
-  stop double precision not null,
-  targets jsonb not null,            -- [{ p, frac, why }]
-  rr double precision,
-  status text not null,              -- pronto | in corso | target | stop | pareggio dopo Tn | scaduto | dati finiti
-  fill_at bigint,
-  exit_at bigint,
-  r_gross double precision,          -- risultato in multipli del rischio, senza commissioni
-  r_net double precision,            -- con le commissioni di Bitunix
-  fees_r double precision,
-  final boolean not null default false,
-  data jsonb,                        -- motivi del voto, livelli settimanali
-  updated_at bigint not null
-);
-create index if not exists wt_range_trades_created on wt_range_trades (created_at);
-alter table wt_range_trades enable row level security;
--- costi rispetto al rischio (pagina Range): commissioni di andata e ritorno in % del rischio, setup scartato per i costi
-alter table wt_range_trades add column if not exists cost_pct double precision;
-alter table wt_range_trades add column if not exists cost_reject boolean;
--- scenario "future (tipo IBKR)" della pagina Range: validità, costi sul rischio e risultato netto con commissioni più basse
-alter table wt_range_trades add column if not exists valid_fut boolean;
-alter table wt_range_trades add column if not exists cost_pct_fut double precision;
-alter table wt_range_trades add column if not exists r_net_fut double precision;
-alter table wt_range_trades add column if not exists fees_r_fut double precision;
-
--- ---------- ICC Scanner: segnali e paper tracking (non distruttivo) ----------
-create table if not exists wt_icc_signals (
-  id text primary key,               -- <titolo>:<setup>
-  symbol text not null,
-  category text not null,            -- crypto | stock | commodity
-  side smallint not null,            -- 1 long, -1 short
-  grade text,                        -- A | B | C
-  scenario text,                     -- a favore del trend | inversione | rottura di range | in range
-  deep boolean,                      -- correzione profonda
-  trend text,                        -- trend daily al momento dell'Indication
-  level_kind text,                   -- zona | swing
-  created_at bigint not null,        -- chiusura della candela 1H di segnale
-  entry double precision, stop double precision, tp1 double precision, tp2 double precision, rr double precision,
-  status text,                       -- aperto | TP1 | TP2 | TP1 poi pareggio | stop | scaduto (tempo)
-  final boolean not null default false,
-  filtered text,                     -- motivo se il segnale è stato filtrato (trend di BTC, limite nella stessa direzione)
-  r double precision, r_net double precision, exit_at bigint, tp1_at bigint,
-  data jsonb,
-  updated_at bigint
-);
-create index if not exists wt_icc_signals_created on wt_icc_signals (created_at desc);
-alter table wt_icc_signals enable row level security;
 
 -- ---------- Più exchange per Apertura USA (non distruttivo; server/exchanges/, shared/venues.js) ----------
 -- Ogni exchange ha i suoi conti di Prova e Reale. Bitunix resta 'paper' e 'live' (dati di prima invariati);

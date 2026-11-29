@@ -181,7 +181,7 @@ Sono casi in cui la strategia attuale sta già andando male: per questo la somma
 - **Girarsi è la peggiore:** si paga un'uscita in più e si toglie alla strategia attuale la possibilità di recuperare.
 - **Tenerle tutte e due** paga commissioni doppie per un'esposizione quasi nulla.
 
-C'è anche un motivo pratico. Con le posizioni in modalità ONE_WAY un ordine opposto sullo stesso titolo non apre una seconda posizione: riduce o chiude quella della strategia, cioè "si gira" senza volerlo. Già oggi l'app evita questo caso: la strategia non apre sui titoli dove c'è un'altra posizione, e gli ordini manuali della pagina RSI non aprono su titoli con posizioni aperte.
+C'è anche un motivo pratico. Con le posizioni in modalità ONE_WAY un ordine opposto sullo stesso titolo non apre una seconda posizione: riduce o chiude quella della strategia, cioè "si gira" senza volerlo. Già oggi l'app evita questo caso: la strategia non apre sui titoli dove c'è un'altra posizione.
 
 ## In breve
 

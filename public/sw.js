@@ -1,4 +1,4 @@
-// Service worker Wisi Trade: riceve le push e apre la scheda dell'asset al tocco.
+// Service worker Wisi Trade: riceve le notifiche delle operazioni della strategia e al tocco apre la pagina indicata.
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()))
 

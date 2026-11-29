@@ -1,7 +1,7 @@
 {
   "name": "Wisi Trade",
   "short_name": "Wisi Trade",
-  "description": "Segnali in tempo reale su crypto e grandi titoli USA",
+  "description": "Strategia Apertura USA sui perpetual dei titoli USA",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

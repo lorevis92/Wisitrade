@@ -1,16 +1,13 @@
-// Controllo ogni minuto (chiamato da cron-job.org): scarica le candele da Bitunix, poi strategia e scanner.
-// Bitunix accetta ~10 richieste al secondo: bitunix.js ne fa al massimo 8. Per restare sotto il minuto anche con
-// molti titoli nella strategia si scaricano prima solo le candele da 1 minuto che servono alla strategia
-// (posizioni aperte e titoli ancora in gioco nella finestra d'entrata), poi quelle dello scanner.
-// Strategia su più exchange: ogni exchange ha le sue candele (adattatori in server/exchanges/), scaricate in parallelo e solo
-// per i titoli che servono a lui; quelle di Bitunix si riusano anche per lo scanner.
-import { ASSETS, ASSET_MAP } from '../shared/assets.js'
-import { runRangeAlerts, runRangeFast } from './range-alerts.js'
-import { runIccScan } from './icc.js'
+// Controllo ogni minuto (chiamato da cron-job.org) della strategia Apertura USA.
+// Bitunix accetta ~10 richieste al secondo: bitunix.js ne fa al massimo 8. Si scaricano solo le candele da 1 minuto che
+// servono alla strategia (posizioni aperte e titoli ancora in gioco nella finestra d'entrata).
+// Più exchange: ogni exchange ha le sue candele (adattatori in server/exchanges/), scaricate in parallelo e solo per i titoli
+// che servono a lui. Fuori orario: archivio, indice di attività e confronto serale.
+import { ASSET_MAP } from '../shared/assets.js'
 import { many } from './bitunix.js'
 import { getMeta, setMeta } from './db.js'
 import { nyInfo } from './session.js'
-import { scan, getPairs } from './scanner.js'
+import { getPairs } from './pairs.js'
 import { runStrategy, strategyNeeds, strategyOpenSymbols, repairLiveClosed, auditStops } from './strategy.js'
 import { fillArchive, ARCHIVE_EXCHANGES } from './archive.js'
 import { ensureIndex } from './mindex.js'
@@ -21,8 +18,6 @@ import { isTradingDay } from '../shared/opening.js'
 import { eveningCompare } from './compare.js'
 import { adapter } from './exchanges/index.js'
 import { EX_LIST, DEFAULT_EX } from '../shared/venues.js'
-
-const SCAN_DEADLINE = 40000 // oltre questo tempo dall'inizio lo scanner salta il giro (la strategia ha la precedenza)
 
 export async function tick() {
   const t0 = Date.now()
@@ -42,7 +37,7 @@ export async function tick() {
       }
     }
     const job1m = sym => ({ key: sym, tf: '1m', symbol: ASSET_MAP[sym].perp, interval: '1m', limit: 120 })
-    // candele della strategia per exchange: Bitunix in `series` (condivise con lo scanner), gli altri a parte
+    // candele della strategia per exchange: Bitunix in `series`, gli altri a parte
     const sx = { [DEFAULT_EX]: series }
     const loadEx = async (ex, syms) => {
       if (ex === DEFAULT_EX) return load(syms.map(job1m))
@@ -95,38 +90,12 @@ export async function tick() {
     // Reale: storico degli stop di Bitunix dei trade chiusi (solo lettura, docs/stop-bitunix.md), senza posizioni aperte
     if (info.minutes > 615 && info.minutes % 5 === 2 && !openN) out.stopAudit = await auditStops({ max: 8 }).catch(e => ({ error: e.message }))
 
-    // 2. scanner: titoli dalle 9:25 alla chiusura (New York), crypto sempre; le candele da 1 minuto già scaricate si riusano
-    const stocksOn = info.isWeekday && info.minutes >= 565 && info.minutes < 965
-    const list = ASSETS.filter(a => perps.has(a.perp) && (a.kind === 'crypto' || stocksOn))
-    out.assets = list.length
-    if (Date.now() - t0 < SCAN_DEADLINE) {
-      await load(list.flatMap(a => [
-        ...(series[a.symbol]?.['1m'] ? [] : [job1m(a.symbol)]),
-        { key: a.symbol, tf: '15m', symbol: a.perp, interval: '15m', limit: 200 },
-      ]))
-      try { out.scan = await scan(series, info) } catch (e) { out.scan = { error: e.message } }
-    } else out.scan = { skipped: 'tempo esaurito: la strategia ha la precedenza' }
-    // 3. spread e profondità del libro ordini alle 9:30–9:35 (solo se resta tempo: al massimo fino a 48 s dall'inizio)
+    // spread e profondità del libro ordini alle 9:30–9:35 (solo se resta tempo: al massimo fino a 48 s dall'inizio)
     if (isTradingDay(info.date, info.isWeekday)) {
       const left = 48000 - (Date.now() - t0)
       if (left > 2000) try { const r = await recordSpreads(info, perps, { maxMs: Math.min(9000, left) }); if (r) out.spreads = r } catch (e) { errors.push(`spread: ${e.message}`) }
     }
     if (errors.length) out.dataErrors = errors.slice(0, 5)
-    // pagina Range (registro dei setup e avvisi): una volta ogni 15 minuti (subito dopo la chiusura della candela), mai durante l'apertura USA
-    // (9:25–10:40 New York nei giorni feriali: la strategia ha la precedenza) e solo se resta tempo
-    const busyOpen = info.isWeekday && info.minutes >= 565 && info.minutes <= 640
-    if (new Date().getUTCMinutes() % 15 === 1 && !busyOpen && Date.now() - t0 < 30000) {
-      try { out.range = await runRangeAlerts({ budgetMs: Math.min(15000, 42000 - (Date.now() - t0)) }) } catch (e) { out.range = { error: e.message } }
-    }
-    // Range, controllo leggero ogni minuto (una richiesta, nessun ricalcolo): titoli vicini a un bordo o oltre un livello in prima fila
-    // per il prossimo giro pesante. Mai durante l'apertura USA (il giro pesante lì non gira comunque).
-    else if (!busyOpen && Date.now() - t0 < 42000) {
-      try { out.rangeFast = await runRangeFast() } catch (e) { out.rangeFast = { error: e.message } }
-    }
-    // ICC Scanner: dopo ogni chiusura 1H aggiorna a lotti i mercati seguiti (solo analisi), mai durante l'apertura USA e solo se resta tempo
-    if (!busyOpen && Date.now() - t0 < 40000) {
-      try { out.icc = await runIccScan({ budgetMs: Math.min(9000, 48000 - (Date.now() - t0)) }) } catch (e) { out.icc = { error: e.message } }
-    }
     // archivio per la Simulazione: solo lontano dall'orario della strategia (dopo le 16:35 o prima delle 7:50 di New York, e nel fine settimana)
     const quiet = !info.isWeekday || info.minutes >= 995 || info.minutes < 470
     if (quiet) {
@@ -155,7 +124,7 @@ export async function tick() {
       } catch (e) { out.archive = { error: e.message } }
     }
     out.ms = Date.now() - t0
-    await setMeta('last:tick', { at: t0, ms: out.ms, strategy: out.strategy, scan: out.scan, strategySymbols: out.strategySymbols, strategyMs: out.strategyMs })
+    await setMeta('last:tick', { at: t0, ms: out.ms, strategy: out.strategy, strategySymbols: out.strategySymbols, strategyMs: out.strategyMs })
     return out
   } finally {
     await setMeta('lock:tick', { at: 0 })

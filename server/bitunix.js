@@ -77,14 +77,6 @@ export async function allTickers() {
   return out
 }
 
-// Tutti i ticker con volume delle ultime 24 ore (USDT) e prezzo: per l'universo dell'ICC Scanner
-export async function marketTickers() {
-  const data = await getJson('/api/v1/futures/market/tickers', { timeout: 8000 })
-  const out = {}
-  for (const t of data || []) out[t.symbol] = { last: +t.lastPrice || +t.last || null, quoteVol: +t.quoteVol || 0 }
-  return out
-}
-
 // Coppie disponibili con precisione e quantità minima (servono per gli ordini)
 export async function tradingPairs() {
   const data = await getJson('/api/v1/futures/market/trading_pairs')
@@ -161,12 +153,6 @@ export const setLeverage = (symbol, leverage) =>
 export const setIsolated = symbol =>
   signed('POST', '/api/v1/futures/account/change_margin_mode', { body: { symbol, marginMode: 'ISOLATION', marginCoin: 'USDT' } })
 
-// Modalità delle posizioni del conto: ONE_WAY (una posizione per titolo) o HEDGE (una per titolo e per lato)
-export async function positionMode() {
-  const d = await signed('GET', '/api/v1/futures/account/position_mode')
-  return (Array.isArray(d) ? d[0] : d)?.positionMode || null
-}
-
 // Leva e modalità di margine impostate per un titolo: { leverage, marginMode: 'ISOLATION' | 'CROSS' }
 export async function leverageMarginMode(symbol) {
   const d = await signed('GET', '/api/v1/futures/account/get_leverage_margin_mode', { query: { symbol, marginCoin: 'USDT' } })
@@ -205,12 +191,6 @@ export async function openPositions(symbol) {
 export async function pendingOrders(symbol) {
   const d = await signed('GET', '/api/v1/futures/trade/get_pending_orders', { query: { ...(symbol ? { symbol } : {}), limit: 100 } })
   return (d?.orderList || (Array.isArray(d) ? d : [])).map(o => ({ orderId: String(o.orderId), symbol: o.symbol, clientId: o.clientId || '', side: o.side, qty: +o.qty, status: o.status }))
-}
-
-// Dettaglio di un ordine (quantità eseguita, stato, commissione)
-export async function orderDetail(orderId) {
-  const d = await signed('GET', '/api/v1/futures/trade/get_order_detail', { query: { orderId } })
-  return d ? { orderId: String(d.orderId), status: d.status, qty: +d.qty, tradeQty: +d.tradeQty, fee: +d.fee || 0, marginMode: d.marginMode, leverage: +d.leverage || null } : null
 }
 
 // Stop loss di una sola posizione e per una quantità precisa (non tocca le altre posizioni)

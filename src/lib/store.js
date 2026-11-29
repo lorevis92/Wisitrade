@@ -11,6 +11,3 @@ export function load(name, fallback) {
 export function save(name, value) {
   try { localStorage.setItem(KEY + name, JSON.stringify(value)) } catch { /* storage non disponibile */ }
 }
-
-export const defaultRisk = { capital: 300, riskPct: 1, leverage: 3, maxMarginPct: 10 }
-export const defaultChart = { tf: '15m', type: 'candles', ind: { ema20: true, ema50: true, vwap: true, bb: false, volume: true, rsi: false, macd: false } }

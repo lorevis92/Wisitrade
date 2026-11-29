@@ -1,14 +1,14 @@
 // Scheda Simulazione della pagina Strategia: la strategia Apertura USA sulle candele da 1 minuto archiviate dell'exchange
 // scelto (Bitunix o Bitget, ognuno con il suo archivio, i suoi limiti e i suoi titoli operabili), con lo stesso motore di
 // Prova e Reale (shared/engine.js, eseguito sul server). Impostazioni e risultati separati per exchange; confronto affiancato.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { get, post, postStream, fmtPrice, fmtUsd, fmtSigned } from '../lib/api.js'
 import { load, save } from '../lib/store.js'
 import { OPTIONS, STRATEGY_DEFAULTS, normalizeSettings, sizing, ORIGINAL_SYMBOLS, NEW_SYMBOLS, LOW_LIQ_SYMBOLS, LEV_SYMBOLS } from '@shared/opening.js'
 import { addDays } from '@shared/time.js'
 import { Select, RulesCard, PresetsCard, MarginField, PositionsField, ExposureInfo, useMins, num, lab, dayFmt, hm } from '../components/StrategyForm.jsx'
 import CalendarOverview from '../components/CalendarOverview.jsx'
-import TradeChart from '../components/TradeChart.jsx'
+const TradeChart = lazy(() => import('../components/TradeChart.jsx')) // libreria dei grafici solo quando si apre un trade
 import Analysis from '../components/Analysis.jsx'
 import { SimSphere } from '../components/Sphere.jsx'
 import { EXCHANGES, EX_LIST } from '@shared/venues.js'
@@ -485,7 +485,7 @@ export default function Simulation({ onAuthError }) {
       {cmp && <CompareCard c={cmp} />}
 
       {result && <Results r={result} onTrade={t => setTrade({ ...t, ex: result.ex || 'bitunix' })} />}
-      {trade && <TradeChart trade={trade} onClose={() => setTrade(null)} />}
+      {trade && <Suspense fallback={null}><TradeChart trade={trade} onClose={() => setTrade(null)} /></Suspense>}
     </>
   )
 }

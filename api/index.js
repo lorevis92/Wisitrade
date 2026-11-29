@@ -1,59 +1,27 @@
-// Wisi Trade — tutte le API in una sola funzione Vercel (vercel.json riscrive /api/* qui).
+// Wisi Trade (strategia Apertura USA) — tutte le API in una sola funzione Vercel (vercel.json riscrive /api/* qui).
 import crypto from 'node:crypto'
-import { ASSETS, ASSET_MAP, TYPE_LABEL } from '../shared/assets.js'
 import { normalizeSettings, settingsFor, sizing, isTradingDay, STRATEGY_SYMBOLS, STRATEGY_DEFAULTS } from '../shared/opening.js'
 import { getCapital, syncCapitalSetting, restartCapital } from '../server/capital.js'
 import { runSimulation, simulationSteps } from '../shared/engine.js'
 import { addDays, weekdayOf, nyTs } from '../shared/time.js'
 import { archiveStatus, fillArchive, loadDays, dayBars, EXTRA_SYMBOLS } from '../server/archive.js'
 import { db, q, getMeta, setMeta } from '../server/db.js'
-import { klinesBack, account, hasKeys, tickers, tradingPairs } from '../server/bitunix.js'
+import { klinesBack } from '../server/bitunix.js'
 import { nyInfo } from '../server/session.js'
-import { durationStats, durationText, getPairs } from '../server/scanner.js'
-import { refreshContexts, generateContext } from '../server/context.js'
 import { sendPush } from '../server/push.js'
 import { tick } from '../server/tick.js'
 import { closeManual, liveAllowed } from '../server/strategy.js'
-import { getLimits } from '../server/limits.js'
 import { ensureIndex, getIndexRaw, indexOf } from '../server/mindex.js'
 import { spreadSummary } from '../server/spreads.js'
 import { waitUntil } from '@vercel/functions'
 import { fastEntries } from '../server/fast-run.js'
 import { operable, keepOperable, operableView, clearMarks } from '../server/operable.js'
 import { compareDay } from '../server/compare.js'
-import { getMacro } from '../server/macro.js'
-import { paperInfo, paperOpen, paperClose, paperPositions, paperReset } from '../server/manual-paper.js'
-import { getRangeAlerts, setRangeAlerts, getRegistry, getFollow, setFollow } from '../server/range-alerts.js'
-import { rangeBacktest } from '../server/range-backtest.js'
-import { iccState, iccChart, iccBacktest, saveSettings as iccSave, universe as iccUniverse, IccError } from '../server/icc.js'
-import { manualInfo, manualOpen, manualClose, manualPositions, ManualError } from '../server/manual.js'
-import { levelsChat } from '../server/levels-chat.js'
 import { loadLiveSlip, slipValues, PSLIP_KINDS, PSLIP_DEFAULT, PSLIP_LAST, PSLIP_MIN_N } from '../server/pslip.js'
 import { adapter, adapterOf } from '../server/exchanges/index.js'
 import { EXCHANGES, EX_LIST, DEFAULT_EX, ACCOUNT_KEYS, isEx, acctKey, kindOf, exOf, isLive, acctName, exName, exSuffix, prepDay } from '../shared/venues.js'
 import { skipKey, brakeKey } from '../server/strategy.js'
 import { cmpKey } from '../server/compare.js'
-
-const TF = {
-  '1m': { bx: '1m', n: 400, ttl: 20 },
-  '5m': { bx: '5m', n: 500, ttl: 60 },
-  '15m': { bx: '15m', n: 500, ttl: 120 },
-  '1h': { bx: '1h', n: 500, ttl: 300 },
-  '4h': { bx: '4h', n: 400, ttl: 600 },
-  '1d': { bx: '1d', n: 400, ttl: 1800 },
-}
-
-// Pagina RSI: candele di qualunque coppia Bitunix (solo dati pubblici). ttl = cache della CDN in secondi,
-// così più schede aperte non moltiplicano le richieste a Bitunix.
-const RSI_TF = {
-  '1m': { n: 300, ttl: 10 }, '3m': { n: 300, ttl: 20 }, '5m': { n: 300, ttl: 30 }, '15m': { n: 300, ttl: 60 },
-  '1h': { n: 300, ttl: 120 }, '4h': { n: 300, ttl: 300 }, '1d': { n: 300, ttl: 600 },
-}
-// Pagina Range: candele a 15 minuti (8 giorni), 1 ora (volume profile settimanale) e 4 ore (trend)
-const RANGE_TF = { '15m': { n: 768, ttl: 60 }, '1h': { n: 450, ttl: 300 }, '4h': { n: 260, ttl: 600 } }
-// Pagina Livelli: più storico a 4 ore (circa 5 mesi) e giornaliero (circa 1 anno e mezzo) per i livelli di struttura
-const LEVELS_TF = { '4h': { n: 900, ttl: 300 }, '1d': { n: 500, ttl: 600 } }
-let rsiPairs = null // { at, list } coppie aperte di Bitunix, rilette ogni ora
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status } }
 const safeEq = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b))
@@ -64,12 +32,6 @@ const requireCron = (req, url) => {
   const key = bearer(req) || url.searchParams.get('key') || ''
   if (!process.env.CRON_SECRET || !safeEq(key, process.env.CRON_SECRET)) throw new HttpError(401, 'Non autorizzato')
 }
-const marketOpen = a => {
-  if (a.kind === 'crypto') return true
-  const n = nyInfo()
-  return n.inSession && isTradingDay(n.date, n.isWeekday)
-}
-
 // ---------- Strategia ----------
 function dailySummary(closed) {
   const days = new Map()
@@ -298,44 +260,6 @@ async function simCompare(body) {
   return { from: body.from, to: body.to, capital: Number(body.capital), list: out }
 }
 
-// ICC Scanner · backtest in streaming NDJSON: avanzamento per mercato, poi i segnali con l'esito
-async function streamIccBacktest(req, res) {
-  res.setHeader('content-type', 'application/x-ndjson; charset=utf-8')
-  res.setHeader('cache-control', 'no-store')
-  res.setHeader('x-accel-buffering', 'no')
-  let closed = false
-  res.on('close', () => { if (!res.writableEnded) closed = true })
-  const send = obj => { if (!closed) res.write(`${JSON.stringify(obj)}\n`) }
-  try {
-    requireAdmin(req)
-    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {})
-    const result = await iccBacktest(body, send, () => closed)
-    if (result) send({ t: 'result', result })
-  } catch (e) {
-    send({ t: 'error', error: e.message, status: e.status || 500 })
-  }
-  res.end()
-}
-
-// Range · Simulazione (backtest indipendente dal registro dal vivo) in streaming NDJSON: avanzamento per titolo, poi il risultato
-async function streamRangeBacktest(req, res) {
-  res.setHeader('content-type', 'application/x-ndjson; charset=utf-8')
-  res.setHeader('cache-control', 'no-store')
-  res.setHeader('x-accel-buffering', 'no')
-  let closed = false
-  res.on('close', () => { if (!res.writableEnded) closed = true })
-  const send = obj => { if (!closed) res.write(`${JSON.stringify(obj)}\n`) }
-  try {
-    requireAdmin(req)
-    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {})
-    const result = await rangeBacktest(body, send, () => closed)
-    if (result) send({ t: 'result', result })
-  } catch (e) {
-    send({ t: 'error', error: e.message, status: e.status || 500 })
-  }
-  res.end()
-}
-
 // Simulazione in streaming (NDJSON, una riga JSON per evento) per la sfera animata, mentre il calcolo gira:
 // { t: 'phase', msg } · { t: 'load', sym, days, done, total } (un titolo caricato) · { t: 'start', total } ·
 // { t: 'prep', p, day } (preparazione delle candele) · { t: 'days', list: [giorno…] } · { t: 'result', result } · { t: 'error', error }
@@ -395,7 +319,7 @@ async function route(req, url) {
 
   if (path === '/health') return { ok: true, at: Date.now() }
 
-  // ---- Controllo ogni minuto e Contesto (cron-job.org) ----
+  // ---- Controllo ogni minuto e controllo veloce (cron-job.org) ----
   if (path === '/cron/tick') { requireCron(req, url); return tick() }
   // Controllo veloce dell'apertura (cron-job.org 9:29 e 9:41 New York): risponde subito e continua a lavorare
   // in background fino a ~12 minuti (waitUntil, entro il limite di 800 s delle funzioni Vercel Pro)
@@ -411,147 +335,6 @@ async function route(req, url) {
     waitUntil(job)
     return { started: true, at: Date.now() }
   }
-  if (path === '/cron/context') { requireCron(req, url); return refreshContexts() }
-
-  // ---- Asset ----
-  if (path === '/assets' && m === 'GET') {
-    const [st, cx] = await Promise.all([
-      q(db().from('wt_state').select('symbol, data, updated_at')),
-      q(db().from('wt_context').select('symbol, bias, data')),
-    ])
-    const S = Object.fromEntries(st.map(r => [r.symbol, r.data]))
-    const C = Object.fromEntries(cx.map(r => [r.symbol, { bias: r.bias, headline: r.data?.headline ?? null }]))
-    const n = nyInfo()
-    const inSession = n.inSession && isTradingDay(n.date, n.isWeekday)
-    return {
-      at: Date.now(), session: { inSession, minutes: n.minutes },
-      assets: ASSETS.map(a => {
-        const s = S[a.symbol]
-        return {
-          symbol: a.symbol, name: a.name, kind: a.kind, open: a.kind === 'crypto' || inSession,
-          price: s?.price ?? null, chgDay: s?.chgDay ?? null, score: s?.score ?? 0,
-          direction: s?.direction ?? null, type: s?.type ?? null, typeLabel: s?.type ? TYPE_LABEL[s.type] : null,
-          signal: s?.signal ?? null, spark: s?.spark ?? [], perp: s?.perp ?? null, at: s?.at ?? null,
-          bias: C[a.symbol]?.bias ?? null, headline: C[a.symbol]?.headline ?? null,
-        }
-      }),
-    }
-  }
-
-  let mm = path.match(/^\/asset\/([A-Z0-9]+)$/)
-  if (mm && m === 'GET') {
-    const sym = mm[1], a = ASSET_MAP[sym]
-    if (!a) throw new HttpError(404, 'Asset sconosciuto')
-    const [st, cx, sigs, stats] = await Promise.all([
-      q(db().from('wt_state').select('data').eq('symbol', sym).maybeSingle()),
-      q(db().from('wt_context').select('data, generated_at, dirty, dirty_reason').eq('symbol', sym).maybeSingle()),
-      q(db().from('wt_signals').select('*').eq('symbol', sym).order('started_at', { ascending: false }).limit(200)),
-      durationStats(),
-    ])
-    const state = st?.data || null
-    const type = state?.signal?.type || state?.type
-    const ended = sigs.filter(x => x.status === 'ended' && x.ret90 !== null)
-    return {
-      asset: { ...a, open: marketOpen(a) },
-      state,
-      typeLabel: type ? TYPE_LABEL[type] : null,
-      duration: type ? durationText(type, stats) : null,
-      context: cx?.data ? { ...cx.data, generatedAt: cx.generated_at, pendingUpdate: !!cx.dirty, pendingReason: cx.dirty_reason } : null,
-      signals: sigs.slice(0, 15),
-      symbolStats: ended.length ? {
-        n: ended.length,
-        win: Math.round(ended.filter(x => x.ret90 > 0).length / ended.length * 100),
-        avgMin: Math.round(ended.reduce((s, x) => s + (x.ended_at - x.started_at), 0) / ended.length / 60000),
-      } : null,
-    }
-  }
-
-  mm = path.match(/^\/candles\/([A-Z0-9]+)$/)
-  if (mm && m === 'GET') {
-    const a = ASSET_MAP[mm[1]]
-    const tfKey = url.searchParams.get('tf') || '15m', tf = TF[tfKey]
-    if (!a || !tf) throw new HttpError(400, 'Parametri non validi')
-    const bars = await klinesBack(a.perp, tf.bx, tf.n)
-    return { __cache: tf.ttl, symbol: a.symbol, tf: tfKey, bars }
-  }
-
-  if (path === '/rsi/pairs' && m === 'GET') {
-    if (!rsiPairs || Date.now() - rsiPairs.at > 3600000) rsiPairs = { at: Date.now(), list: (await tradingPairs()).map(p => p.symbol).sort() }
-    return { __cache: 3600, symbols: rsiPairs.list }
-  }
-
-  if (path === '/rsi/candles' && m === 'GET') {
-    const sym = (url.searchParams.get('symbol') || '').toUpperCase(), tfKey = url.searchParams.get('tf') || '', tf = RSI_TF[tfKey]
-    if (!/^[A-Z0-9]{2,24}$/.test(sym) || !tf) throw new HttpError(400, 'Parametri non validi')
-    let bars
-    try { bars = await klinesBack(sym, tfKey, tf.n) } catch { throw new HttpError(502, `Candele di ${sym} non disponibili su Bitunix`) }
-    if (!bars.length) throw new HttpError(404, `${sym} non ha candele su Bitunix`)
-    return { __cache: tf.ttl, symbol: sym, tf: tfKey, bars }
-  }
-
-  if (path === '/levels/candles' && m === 'GET') {
-    const sym = (url.searchParams.get('symbol') || '').toUpperCase(), tfKey = url.searchParams.get('tf') || '', tf = LEVELS_TF[tfKey]
-    if (!/^[A-Z0-9]{2,24}$/.test(sym) || !tf) throw new HttpError(400, 'Parametri non validi')
-    let bars
-    try { bars = await klinesBack(sym, tfKey, tf.n) } catch { throw new HttpError(502, `Candele di ${sym} non disponibili su Bitunix`) }
-    if (!bars.length) throw new HttpError(404, `${sym} non ha candele su Bitunix`)
-    return { __cache: tf.ttl, symbol: sym, tf: tfKey, bars }
-  }
-  // chat AI della pagina Livelli: costa chiamate ad Anthropic, quindi serve il codice di controllo
-  if (path === '/levels/chat' && m === 'POST') {
-    requireAdmin(req)
-    try { return await levelsChat(body) } catch (e) { throw new HttpError(e.status || 502, e.message) }
-  }
-  // ICC Scanner: dashboard e grafico in sola lettura; impostazioni solo con il codice di controllo
-  if (path === '/icc/state' && m === 'GET') return iccState()
-  if (path === '/icc/chart' && m === 'GET') {
-    try { return await iccChart((url.searchParams.get('symbol') || '').toUpperCase()) } catch (e) { throw new HttpError(e.status || 502, e.message) }
-  }
-  if (path === '/icc/settings' && m === 'POST') {
-    requireAdmin(req)
-    const s = await iccSave(body.settings || {})
-    const u = await iccUniverse(s, Date.now(), true).catch(() => null)
-    return { settings: s, universe: u ? { at: u.at, n: u.list.length, total: u.total } : null }
-  }
-  if (path === '/range/candles' && m === 'GET') {
-    const sym = (url.searchParams.get('symbol') || '').toUpperCase(), tfKey = url.searchParams.get('tf') || '', tf = RANGE_TF[tfKey]
-    if (!/^[A-Z0-9]{2,24}$/.test(sym) || !tf) throw new HttpError(400, 'Parametri non validi')
-    let bars
-    try { bars = await klinesBack(sym, tfKey, tf.n) } catch { throw new HttpError(502, `Candele di ${sym} non disponibili su Bitunix`) }
-    if (!bars.length) throw new HttpError(404, `${sym} non ha candele su Bitunix`)
-    return { __cache: tf.ttl, symbol: sym, tf: tfKey, bars }
-  }
-  if (path === '/range/alerts' && m === 'GET') return getRangeAlerts(url.searchParams.get('endpoint'))
-  if (path === '/macro' && m === 'GET') {
-    const v = await getMacro()
-    return { __cache: 600, at: v.at, sources: v.sources, events: v.events.filter(e => e.t > Date.now() - 864e5) }
-  }
-  if (path === '/range/registry' && m === 'GET') return getRegistry()
-  if (path === '/range/follow' && m === 'GET') return getFollow()
-  if (path === '/range/follow' && m === 'POST') { requireAdmin(req); return setFollow(body.symbols) }
-  // Range · Prova: impostazioni del conto di prova (capitale, rischio per trade, da quando); i trade sono quelli del registro
-  if (path === '/range/paper' && m === 'POST') {
-    requireAdmin(req)
-    const capital = +body.capital, riskPct = +body.riskPct
-    if (!(capital >= 10 && capital < 1e9) || !(riskPct > 0 && riskPct <= 5)) throw new HttpError(400, 'Capitale (minimo 10) o rischio (fino al 5%) non validi')
-    const v = { capital, riskPct, since: body.reset ? Date.now() : ((await getMeta('range:paper'))?.since ?? Date.now()) }
-    await setMeta('range:paper', v)
-    return v
-  }
-  if (path === '/range/alerts' && m === 'POST') {
-    try { return await setRangeAlerts(body) } catch (e) { throw new HttpError(e.status || 500, e.message) }
-  }
-
-  if (path === '/signals' && m === 'GET') {
-    const rows = await q(db().from('wt_signals').select('*').order('started_at', { ascending: false }).limit(40))
-    return { signals: rows.map(s => ({ ...s, typeLabel: TYPE_LABEL[s.type] })) }
-  }
-
-  if (path === '/events' && m === 'GET') {
-    const today = new Date().toISOString().slice(0, 10)
-    const rows = await q(db().from('wt_context').select('symbol, next_earnings').gte('next_earnings', today).order('next_earnings').limit(60))
-    return { earnings: rows.map(r => ({ symbol: r.symbol, name: ASSET_MAP[r.symbol]?.name, date: r.next_earnings })) }
-  }
 
   // ---- Notifiche push ----
   if (path === '/push/key') return { key: process.env.VAPID_PUBLIC_KEY || null }
@@ -559,14 +342,12 @@ async function route(req, url) {
   if (path === '/push/subscribe' && m === 'POST') {
     const sub = body.subscription
     if (!sub?.endpoint?.startsWith('https://') || sub.endpoint.length > 1000 || !sub.keys?.p256dh || !sub.keys?.auth) throw new HttpError(400, 'Iscrizione non valida')
-    const watch = Array.isArray(body.watchlist) ? body.watchlist.filter(s => ASSET_MAP[s]).slice(0, 60) : []
     const id = crypto.createHash('sha256').update(sub.endpoint).digest('hex').slice(0, 24)
     const now = Date.now()
     // gli avvisi delle operazioni della strategia solo con il codice di controllo
     const tradeAlerts = body.tradeAlerts === true && isAdmin(req)
     await q(db().from('wt_subs').upsert({
-      id, endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth, watchlist: watch,
-      all_alerts: body.allAlerts !== false, trade_alerts: tradeAlerts, last_seen: now, created_at: now,
+      id, endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth, trade_alerts: tradeAlerts, last_seen: now, created_at: now,
     }, { onConflict: 'endpoint' }))
     return { ok: true, id, tradeAlerts }
   }
@@ -579,40 +360,12 @@ async function route(req, url) {
   if (path === '/push/test' && m === 'POST') {
     const sub = body.endpoint ? await q(db().from('wt_subs').select('*').eq('endpoint', body.endpoint).maybeSingle()) : null
     if (!sub) throw new HttpError(404, 'Iscrizione non trovata')
-    const status = await sendPush(sub, { title: 'Wisi Trade', body: 'Le notifiche funzionano. Ti avviso quando parte un movimento.', url: '/' })
+    const status = await sendPush(sub, { title: 'Wisi Trade', body: 'Le notifiche funzionano. Ti avviso a ogni operazione della strategia.', url: '/' })
     return { ok: status >= 200 && status < 300, status }
   }
 
   // ---- Strategia (solo con il codice di controllo) ----
   if (path === '/admin/check') { requireAdmin(req); return { ok: true } }
-
-  // ---- Ordini manuali dalla pagina RSI (server/manual.js): sempre con il codice di controllo ----
-  if (path.startsWith('/manual/')) {
-    requireAdmin(req)
-    const sym = (url.searchParams.get('symbol') || '').toUpperCase()
-    const paper = (url.searchParams.get('mode') || body.mode) === 'paper'
-    try {
-      // RSI · Prova: stesso pannello, capitale fittizio (server/manual-paper.js); nessun ordine vero
-      if (paper) {
-        if (path === '/manual/info' && m === 'GET') { if (!/^[A-Z0-9]{2,24}$/.test(sym)) throw new HttpError(400, 'Coppia non valida'); return await paperInfo(sym) }
-        if (path === '/manual/positions' && m === 'GET') return await paperPositions()
-        if (path === '/manual/open' && m === 'POST') return { trade: await paperOpen(body) }
-        if (path === '/manual/close' && m === 'POST') return { trade: await paperClose(body.id) }
-        if (path === '/manual/reset' && m === 'POST') return { account: await paperReset(body.capital) }
-        throw new HttpError(404, 'Non trovato')
-      }
-      if (path === '/manual/info' && m === 'GET') {
-        if (!/^[A-Z0-9]{2,24}$/.test(sym)) throw new HttpError(400, 'Coppia non valida')
-        return await manualInfo(sym)
-      }
-      if (path === '/manual/positions' && m === 'GET') return await manualPositions()
-      if (path === '/manual/open' && m === 'POST') return { trade: await manualOpen(body) }
-      if (path === '/manual/close' && m === 'POST') return { trade: await manualClose(body.id) }
-    } catch (e) {
-      if (e instanceof ManualError) throw new HttpError(e.status, e.message)
-      throw e
-    }
-  }
 
   if (path === '/strategy' && m === 'GET') {
     requireAdmin(req)
@@ -826,17 +579,6 @@ async function route(req, url) {
 
   // ---- Comandi admin per test ----
   if (path === '/admin/tick' && m === 'POST') { requireAdmin(req); return tick() }
-  if (path === '/admin/context' && m === 'POST') {
-    requireAdmin(req)
-    const sym = url.searchParams.get('symbol')
-    return sym ? generateContext(sym, 'aggiornamento manuale') : refreshContexts()
-  }
-  if (path === '/admin/perps' && m === 'GET') {
-    requireAdmin(req)
-    const set = new Set((await getPairs()).map(p => p.symbol))
-    return { available: ASSETS.filter(a => set.has(a.perp)).map(a => a.symbol), missing: ASSETS.filter(a => !set.has(a.perp)).map(a => a.symbol) }
-  }
-
   throw new HttpError(404, 'Non trovato')
 }
 
@@ -844,8 +586,6 @@ export default async function handler(req, res) {
   const url = new URL(req.url, `https://${req.headers.host || 'localhost'}`)
   const path = '/' + (url.searchParams.get('route') || url.pathname.replace(/^\/api\/?/, '')).replace(/\/+$/, '')
   if (path === '/sim/stream' && req.method === 'POST') return streamSim(req, res, url)
-  if (path === '/range/backtest' && req.method === 'POST') return streamRangeBacktest(req, res)
-  if (path === '/icc/backtest' && req.method === 'POST') return streamIccBacktest(req, res)
   res.setHeader('content-type', 'application/json; charset=utf-8')
   try {
     const out = await route(req, url)
