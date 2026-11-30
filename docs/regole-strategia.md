@@ -8,6 +8,8 @@ Confronto parametro per parametro tra Reale Bitunix, Reale Bitget e Simulazione,
 
 **Solo analisi: l'app non è cambiata.**
 
+> **Aggiornamento del 30/11:** le correzioni proposte qui sono state fatte. Lo stato è nella sezione «Residui da sistemare», il dettaglio in «Correzioni fatte», e la regola «N posizioni aperte insieme» è simulata in fondo. Le tabelle dei parametri descrivono la situazione **prima** delle correzioni.
+
 ## Fonti
 
 - **Codice:** valori di partenza `STRATEGY_DEFAULTS` in `shared/opening.js` e regole fisse di `shared/engine.js`.
@@ -248,10 +250,136 @@ Si contano le posizioni aperte nel tempo, minuto per minuto.
 
 ## Residui da sistemare prima di congelare le regole
 
-1. **Uscite di Bitget non registrate** (errore `ctime`): da correggere per primo, perché falsa risultato, capitale dedicato e slittamento di Bitget.
-2. **Freno di mercato:** 8% nel Reale, spento nella Simulazione e nell'impostazione salvata di partenza. Va deciso un valore unico. Nei test (docs/freno-robustezza.md) il freno riduce il rischio ma non migliora il rendimento in modo stabile.
-3. **Slittamento della Simulazione:** è 0,05% fisso, mentre il misurato nel Reale è 0,076% in entrata su Bitunix e 0,22% su Bitget. Con le regole congelate conviene usare nella Simulazione lo slittamento misurato di ogni exchange (docs/slittamento-reale.md).
-4. **Titoli della Simulazione:** partono dai 34 originali (compresi MA e BA) con «Solo titoli operabili» spento. Per confrontarsi con il Reale dovrebbero essere i titoli attivi del Reale di quell'exchange, solo quelli operabili.
-5. **Valori non salvati nel Reale Bitunix** (`entryDelay`, `volIn`, `volConfirm`, `onlyBitunix`): oggi seguono il codice. Congelando, vanno fissati.
-6. **`maxPos` = posizioni al giorno**, non contemporanee: la nuova regola va aggiunta al motore (Simulazione e Reale insieme, in `shared/engine.js`) e provata prima nella Simulazione.
-7. **Impostazioni salvate A/B/C e n. 4:** non sono in uso e sono diverse dal Reale. Da togliere o tenere solo come storico quando le regole sono congelate.
+Stato al 30/11/2026, dopo le correzioni (sezione «Correzioni fatte» qui sotto):
+
+1. **Uscite di Bitget non registrate** (errore `ctime`): **corretto**, trade passati ricalcolati.
+2. **Freno di mercato:** **allineato.** La Simulazione parte dalle regole del Reale, freno all'8% compreso. Resta da decidere se tenerlo: nella simulazione qui sotto il freno abbassa il risultato su tutti e due gli exchange.
+3. **Slittamento della Simulazione:** **corretto.** Si usa quello misurato nel Reale di ogni exchange, per tipo.
+4. **Titoli della Simulazione:** **corretto.** Di default sono i titoli attivi del Reale di quell'exchange, solo gli operabili.
+5. **Valori non salvati nel Reale Bitunix:** **salvati** con i valori di prima.
+6. **`maxPos` = posizioni al giorno:** la regola «N aperte insieme» ora c'è nel motore, **solo per la Simulazione**. Il Reale resta con 10 al giorno.
+7. **Impostazioni salvate A/B/C e n. 4:** ancora da decidere (non in uso).
+
+## Correzioni fatte (30/11/2026)
+
+### 1. Bitget: storico delle posizioni
+
+- **Causa:** `positionHistory` (`server/exchanges/bitget.js`) cercava il campo `cTime`, che l'API chiama `ctime`. Ora legge `ctime` (e `cTime` per sicurezza).
+- **Da adesso:** alla chiusura si registrano prezzo d'uscita vero, commissioni e funding di Bitget, come per Bitunix.
+- **Trade passati:** ricalcolati tutti i 70 del Reale Bitget con lo storico di Bitget.
+  - Il risultato è uscita vera − entrata, meno le commissioni vere, più il funding: è lo stesso calcolo della chiusura dal vivo. Il netto di Bitget differisce al massimo di 0,008 USDT, perché Bitget arrotonda il prezzo medio d'uscita.
+  - **Risultato totale:** −2,25 USDT rispetto a quello registrato prima. Il Reale Bitget ha chiuso a +12,38 USDT su 70 trade.
+  - **Capitale dedicato Bitget:** corretto della stessa differenza, da 64,63 a **62,38 USDT** (senza contare trade in più).
+  - **Commissione vera:** 0,060% per lato. Funding: 0.
+  - **Slittamento Bitget**, ora misurato anche in uscita:
+    - uscite a candela chiusa 0,176%;
+    - stop e stop che segue 0,114%;
+    - chiusura delle 15:59 0,036%;
+    - entrata 0,221%;
+    - freno: ancora nessun caso.
+  - **Confronti serali di Bitget** (18–27/11): rifatti con i dati veri.
+
+### 2. Simulazione
+
+- **Regole del Reale.**
+  - La prima volta che si apre la Simulazione di un exchange (dopo questa versione), le sue impostazioni diventano quelle del Reale di quell'exchange:
+    - stesse regole, freno all'8% compreso;
+    - solo i titoli attivi oggi operabili, con «Solo titoli operabili» acceso;
+    - capitale al 100% del saldo della Simulazione.
+  - Il pulsante **«Usa regole e titoli del Reale X»** lo rifà quando vuoi.
+  - Se le regole del Reale non si possono leggere, si parte dai valori del codice con il freno all'8%.
+- **Slittamento misurato** (interruttore **«Slittamento misurato nel Reale X»**, acceso di default). Al posto dello 0,05% fisso per lato si usa quello del Reale dello stesso exchange (`liveslip`, `liveslip:bitget`, docs/slittamento-reale.md):
+  - entrata: valore dell'entrata veloce;
+  - uscite a candela chiusa: valore «candela»;
+  - stop e stop che segue: valore «segue»;
+  - chiusura delle 15:59: valore «chiusura»;
+  - freno: base + passo × posizione chiusa prima.
+  - Con meno di 5 trade di un tipo vale il predefinito 0,05%.
+  - Il riepilogo dei risultati mostra i valori usati.
+  - **Limite:** l'entrata misurata va dal prezzo letto al prezzo eseguito. La Simulazione entra alla soglia, quindi non conta il pezzo tra soglia e prezzo letto (circa 0,1% all'inizio del Reale, docs/slittamento-reale.md). L'entrata della Simulazione resta un po' ottimista.
+
+### 3. Reale Bitunix: valori fissati
+
+Salvati in modo esplicito, con gli stessi valori che il Reale prendeva dal codice:
+
+- ritardo d'entrata 0;
+- filtro volume 0;
+- conferma volume 0;
+- solo operabili no.
+
+Verificato che le impostazioni risultanti sono identiche a prima.
+
+### 4. Motore: posizioni aperte insieme (solo Simulazione)
+
+- **Opzione:** `posMode` = `'open'` con `maxOpen` = N, in `shared/opening.js` e `shared/engine.js`. Spenta di default (`posMode` = `'day'`).
+- **Come funziona:**
+  - al massimo N posizioni aperte insieme;
+  - margine per trade = capitale / N; il margine % e il limite al giorno non contano;
+  - un segnale che arriva con N posizioni aperte si salta («posti pieni»);
+  - un posto liberato si riusa per i segnali che arrivano dopo, solo dentro la finestra d'entrata.
+- **Nella pagina:** «Limite delle posizioni: Al giorno / Aperte insieme».
+- **Reale:** `settingsFor` forza sempre `posMode` = `'day'` per i conti del Reale, che resta con il limite di 10 al giorno.
+- **Prove:** `node tests/engine-options.test.mjs`.
+
+## Simulazione: N posizioni aperte insieme contro la regola attuale
+
+**Condizioni:**
+- 27/10 – 27/11/2026, 23 giorni di borsa.
+- Archivio di ogni exchange, regole del Reale di quell'exchange (titoli operabili: 32 Bitunix, 111 Bitget), freno 8%.
+- Slittamento misurato di quell'exchange.
+- Capitale 300 USDT, interesse composto.
+- Minimo per ordine dell'exchange.
+
+**Cosa misurano le colonne:**
+- **Calo massimo:** dal punto più alto.
+- **Capitale fermo:** quota media del saldo non impegnata come margine, nella seduta (9:30–16:00) e nella prima ora (9:30–10:30).
+- **Regola attuale:** 10 trade al giorno, margine 10% del saldo.
+
+**Bitunix**
+
+| Regola | Trade al giorno | Risultato | Calo massimo | Profit factor | Vinti | Capitale fermo nella seduta | Capitale fermo nella prima ora | Freni scattati |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Attuale** | 10,0 | +35,9% | 31,5% | 1,38 | 78% | 86% | 59% | 3 |
+| attuale, slittamento fisso 0,05% (come prima) | 10,0 | +37,8% | 29,6% | 1,41 | 78% | 86% | 60% | 3 |
+| attuale, senza freno | 10,0 | +47,7% | 25,5% | 1,53 | 79% | 82% | 57% | 0 |
+| N = 5 | 7,5 | +18,4% | 41,6% | 1,15 | 72% | 84% | 50% | 5 |
+| N = 8 | 11,0 | **+53,1%** | 28,2% | 1,43 | 76% | 79% | 46% | 3 |
+| N = 10 | 12,9 | +32,6% | 31,5% | 1,28 | 75% | 81% | 48% | 3 |
+| N = 15 | 16,0 | +20,6% | 28,4% | 1,24 | 75% | 83% | 56% | 1 |
+| N = 20 | 16,4 | +12,1% | 23,6% | 1,18 | 75% | 87% | 66% | 1 |
+
+**Bitget**
+
+| Regola | Trade al giorno | Risultato | Calo massimo | Profit factor | Vinti | Capitale fermo nella seduta | Capitale fermo nella prima ora | Freni scattati |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Attuale** | 10,0 | +33,4% | 19,1% | 1,25 | 71% | 87% | 66% | 5 |
+| attuale, slittamento fisso 0,05% (come prima) | 10,0 | +72,6% | 20,7% | 1,52 | 75% | 86% | 65% | 4 |
+| attuale, senza freno | 10,0 | +47,7% | 29,5% | 1,35 | 76% | 81% | 59% | 0 |
+| N = 5 | 8,3 | **+47,4%** | 23,9% | 1,22 | 65% | 70% | 38% | 6 |
+| N = 8 | 13,2 | +45,8% | 21,7% | 1,23 | 65% | 72% | 43% | 6 |
+| N = 10 | 16,4 | +42,9% | 21,0% | 1,22 | 66% | 69% | 38% | 4 |
+| N = 15 | 23,0 | +27,4% | 22,2% | 1,15 | 67% | 71% | 37% | 3 |
+| N = 20 | 29,8 | +20,4% | 21,2% | 1,12 | 66% | 69% | 37% | 3 |
+
+### Cosa dicono
+
+- **Lo slittamento misurato pesa molto su Bitget.**
+  - La regola attuale passa da +72,6% (0,05% fisso) a +33,4%, perché l'entrata su Bitget costa 0,22%.
+  - Su Bitunix la differenza è piccola (+37,8% → +35,9%).
+  - Le simulazioni Bitget fatte prima con lo 0,05% erano troppo ottimiste.
+- **Con N insieme si fanno più trade:** 11–16 al giorno su Bitunix, da 8 a 30 su Bitget, contro 10.
+  - Con N grande ogni trade è piccolo (capitale / N): più trade non vogliono dire più risultato.
+  - Da N = 10 in su il risultato scende su tutti e due gli exchange.
+- **N = 5 è troppo poco su Bitunix:** +18,4%, con il calo più alto (41,6%). Ogni trade impegna il 20% del capitale.
+- **Il migliore del periodo:**
+  - **Bitunix:** N = 8, +53,1% con calo 28,2%, contro +35,9% e 31,5% della regola attuale.
+  - **Bitget:** N tra 5 e 10, +43–47% con calo 21–24%, contro +33,4% e 19,1%.
+  - È un solo mese: le differenze tra N vicini sono dentro il rumore. Prima di cambiare il Reale servirebbe un periodo più lungo, almeno su Bitunix, il cui archivio parte da marzo 2026.
+- **Il capitale fermo scende poco.**
+  - Nella seduta: 69–87% con N insieme, contro 86–87% della regola attuale.
+  - Nella prima ora: 37–66%, contro 59–66%.
+  - Entrate solo nei primi 30 minuti e trade brevi: «sempre tutto allocato» si ha solo nei minuti dopo l'apertura.
+- **Il freno all'8%** in questo mese abbassa il risultato su tutti e due gli exchange:
+  - Bitunix: +35,9% contro +47,7% senza freno, e il calo massimo sale da 25,5% a 31,5%;
+  - Bitget: +33,4% contro +47,7%, ma il calo scende da 29,5% a 19,1%.
+  - È coerente con docs/freno-robustezza.md: riduce il rischio solo a volte, non migliora il rendimento.

@@ -4,6 +4,7 @@
 // resta quello predefinito (0,05%) e si vede quanti trade ci sono.
 // Costo in % del prezzo letto, positivo = peggio per te (la media si ferma a 0: mai un vantaggio).
 import { db, q, getMeta, setMeta } from './db.js'
+import { CANDLE_EXITS } from '../shared/engine.js'
 import { acctKey, exSuffix, DEFAULT_EX } from '../shared/venues.js'
 
 export const SLIP_KEY = 'liveslip'
@@ -15,8 +16,7 @@ export const SLIP_KINDS = {
   candela: 'uscite a candela chiusa (nessuna conferma, resistenza, nessun progresso…)', segue: 'stop che segue e protezione del guadagno',
   chiusura: 'chiusura delle 15:59', freno: 'freno di mercato',
 }
-// uscite decise a candela chiusa (le altre uscite del motore vengono dal livello d'uscita: stop, stop che segue, protezione)
-export const CANDLE_EXITS = new Set(['volume in calo', 'nessun progresso', 'nessuna conferma', 'fermo dopo 60 min', 'resistenza'])
+export { CANDLE_EXITS } // uscite decise a candela chiusa: definite in shared/engine.js (Simulazione e misura usano le stesse)
 
 const r4 = x => Math.round(x * 10000) / 10000
 const dflt = () => ({ pct: SLIP_DEFAULT, n: 0, src: 'predefinito' })

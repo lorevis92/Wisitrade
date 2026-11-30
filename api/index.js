@@ -205,16 +205,19 @@ async function prepareSim(body, phase = () => {}, onSymbol = null) {
   const raw = await getIndexRaw(ex)
   const mindex = {}
   for (const d of Object.keys(days)) { const x = indexOf(raw, d); if (x) mindex[d] = x }
+  // slittamento misurato nel Reale dello stesso exchange, per tipo d'entrata e d'uscita (server/slippage.js; con meno di 5
+  // trade di un tipo vale il predefinito). Con l'opzione spenta si usa lo slittamento fisso impostato (s.slip).
+  const slipKinds = s.slipLive ? slipValues(await loadLiveSlip(ex)) : null
   // giorni che il motore simulerà: di borsa, nel periodo, con almeno un titolo scelto con dati (come in runSimulation)
   const inPeriod = Object.keys(days).filter(d => d >= body.from && d <= body.to).sort()
   const simDays = inPeriod.filter(d => isTradingDay(d, weekdayOf(d)) && s.symbols.some(sym => sym in days[d])).length
-  return { ex, exName: X, body, s0, s, apiExcluded, days, inPeriod, simDays, t0, loadMs: Date.now() - t0, opts: { from: body.from, to: body.to, capital, limits, mindex, story: true, minOrder } }
+  return { ex, exName: X, body, s0, s, apiExcluded, days, inPeriod, simDays, t0, loadMs: Date.now() - t0, opts: { from: body.from, to: body.to, capital, limits, mindex, story: true, minOrder, slipKinds } }
 }
 function simPayload(p, r) {
   const MAX_TRADES = 4000
   // titoli scelti che hanno davvero dati nel periodo (senza decomprimere niente)
   const withData = p.s.symbols.filter(sym => p.inPeriod.some(d => sym in p.days[d]))
-  return { ...r, ex: p.ex, exName: p.exName, trades: r.trades.slice(-MAX_TRADES), tradesCut: Math.max(0, r.trades.length - MAX_TRADES), settings: p.s0, symbolsUsed: p.s.symbols, apiExcluded: p.apiExcluded, symbolsWithData: withData, ms: { load: p.loadMs, run: Date.now() - p.t0 - p.loadMs } }
+  return { ...r, ex: p.ex, exName: p.exName, slipKinds: p.opts.slipKinds, trades: r.trades.slice(-MAX_TRADES), tradesCut: Math.max(0, r.trades.length - MAX_TRADES), settings: p.s0, symbolsUsed: p.s.symbols, apiExcluded: p.apiExcluded, symbolsWithData: withData, ms: { load: p.loadMs, run: Date.now() - p.t0 - p.loadMs } }
 }
 
 // Confronto: la stessa simulazione (stesse impostazioni e stesso periodo) su ogni exchange, solo i numeri principali

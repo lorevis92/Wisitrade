@@ -8,6 +8,10 @@ import { makeInfo, dayContext, tradeContext, tradeStates } from './analysis.js'
 export const MIN = 60000
 export const OPEN_MIN = 570                // 9:30 New York
 export const ENTRY_UNTIL = OPEN_MIN + 30   // entrate al massimo nei primi 30 minuti (s.entryWin può accorciare la finestra)
+// uscite decise a candela chiusa (le altre uscite del motore vengono dal livello d'uscita: stop, stop che segue, protezione)
+export const CANDLE_EXITS = new Set(['volume in calo', 'nessun progresso', 'nessuna conferma', 'fermo dopo 60 min', 'resistenza'])
+// tipo di slittamento di un'uscita, come lo misura il Reale (server/slippage.js): candela, segue, chiusura, freno
+export const exitSlipKind = reason => (reason === 'freno di mercato' ? 'freno' : reason === 'chiusura' ? 'chiusura' : CANDLE_EXITS.has(reason) ? 'candela' : 'segue')
 export const entryUntil = s => OPEN_MIN + Math.min(30, s.entryWin || 30)
 const LOOKBACK = 10, MIN_HISTORY = 5
 export const PREP_BARS = 1300              // candele da 15 min usate per la preparazione (~13 giorni)
@@ -260,6 +264,10 @@ function storyPath(path) {
 // story = true registra anche, solo per l'animazione della Simulazione, l'andamento di ogni posizione aperta (tr.path, tr.kmin)
 // e i segnali rimasti fuori di ogni giorno (riga del giorno .skipped): non cambia nessuna regola né nessun risultato.
 // slipBy (facoltativo): slittamento per lato in % per singolo titolo, al posto di s.slip (per le analisi, es. dallo spread misurato)
+// slipKinds (facoltativo): slittamento misurato nel Reale per tipo, in % ({ in_veloce, candela, segue, chiusura, freno: { pct, step } }):
+// entrata = in_veloce; uscite secondo il motivo (exitSlipKind); freno = pct + step × posizione chiusa prima. Al posto di s.slip.
+// s.posMode = 'open' (solo Simulazione): al massimo s.maxOpen posizioni aperte insieme, margine per trade = capitale / maxOpen;
+// un posto che si libera si riusa per i segnali che arrivano dopo, sempre dentro la finestra d'entrata (il limite al giorno non conta).
 // minOrder (facoltativo): { SYM: { minQty, minNotional, basePrecision } } dell'exchange simulato: come nel Reale (server/live.js
 // orderQty) un trade con la quantità arrotondata sotto il minimo dell'exchange non si apre.
 export function runSimulation(days, s, opts) {
@@ -271,9 +279,17 @@ export function runSimulation(days, s, opts) {
 // del giorno e i trade chiusi quel giorno; prima, durante la preparazione delle candele, { prep (0–1), day };
 // alla fine restituisce (return) lo stesso risultato di runSimulation.
 // Serve alla Simulazione in streaming (la sfera si muove mentre il calcolo gira): le regole e i risultati non cambiano.
-export function* simulationSteps(days, s, { from, to, capital, limits = {}, mindex = {}, cache = null, analysis = true, slipBy = null, story = false, minOrder = null }) {
+export function* simulationSteps(days, s, { from, to, capital, limits = {}, mindex = {}, cache = null, analysis = true, slipBy = null, story = false, minOrder = null, slipKinds = null }) {
   const slip0 = (s.slip || 0) / 100
   const slipOf = sym => (slipBy && slipBy[sym] !== undefined ? slipBy[sym] / 100 : slip0)
+  const kPct = k => { const v = slipKinds?.[k]; return (typeof v === 'object' ? v?.pct : v) || 0 }
+  const inSlip = sym => (slipKinds ? kPct('in_veloce') / 100 : slipOf(sym))
+  const outSlip = (sym, reason, rank = 0) => {
+    if (!slipKinds) return slipOf(sym)
+    const k = exitSlipKind(reason)
+    return (kPct(k) + (k === 'freno' ? (slipKinds.freno?.step || 0) * rank : 0)) / 100
+  }
+  const openMode = s.posMode === 'open', maxOpen = Math.max(1, s.maxOpen || 1)
   const mmrFrom = {}
   const C = cache || {}
   const allDates = C.allDates ||= Object.keys(days).sort()
@@ -372,9 +388,9 @@ export function* simulationSteps(days, s, { from, to, capital, limits = {}, mind
     }
     let open = [], taken = 0
     const dayTrades = []
-    const close = (pos, raw, reason, at, liq = false) => {
-      // uscita a mercato: slittamento contro di te (non con la liquidazione, che chiude Bitunix)
-      const exit = liq ? raw : raw * (1 - pos.side * slipOf(pos.symbol))
+    const close = (pos, raw, reason, at, liq = false, rank = 0) => {
+      // uscita a mercato: slittamento contro di te (non con la liquidazione, che chiude l'exchange)
+      const exit = liq ? raw : raw * (1 - pos.side * outSlip(pos.symbol, reason, rank))
       const slipCost = pos.slipIn + Math.abs(raw - exit) * pos.qty
       const P = (limits[pos.symbol]?.fundingH || 8) * 3600000
       const nF = Math.max(0, Math.ceil(at / P) - Math.ceil(pos.opened_at / P)) // orari del funding con la posizione aperta
@@ -432,12 +448,14 @@ export function* simulationSteps(days, s, { from, to, capital, limits = {}, mind
         if (lossCheck(s, { dayRef, dayPnl: dayPnlNow(), openPnl }).brake) {
           const loss = dayPnlNow() + openPnl
           // si chiude come dal vivo: dopo la chiusura del minuto m, all'apertura della candela successiva di ogni titolo (più lo slittamento in close)
+          let rank = 0 // ordine di chiusura: nel Reale lo slittamento del freno cresce con le posizioni chiuse prima
           for (const pos of [...open]) {
             let nx = null
             for (let k = m + 1; k < closeMin; k++) { nx = byMin[pos.symbol].get(k); if (nx) break }
             const b = lastPx[pos.symbol] || byMin[pos.symbol].get(m)
-            if (nx) close(pos, nx.o, 'freno di mercato', nx.t)
-            else close(pos, b ? b.c : pos.entry, 'freno di mercato', (b ? b.t : pos.opened_at) + MIN)
+            if (nx) close(pos, nx.o, 'freno di mercato', nx.t, false, rank)
+            else close(pos, b ? b.c : pos.entry, 'freno di mercato', (b ? b.t : pos.opened_at) + MIN, false, rank)
+            rank++
           }
           event('freno', m, { lossAtTrigger: loss, lossPct: dayRef > 0 ? loss / dayRef * 100 : 0 })
           if (!stopNew || stopNew === 'perdita massima giornaliera') stopNew = 'freno di mercato'
@@ -448,11 +466,15 @@ export function* simulationSteps(days, s, { from, to, capital, limits = {}, mind
       while (si < sigs.length && sigs[si].sig.k.min <= m) {
         const { sym, sig, prep } = sigs[si++]
         if (stopNew) { skips[stopNew] = (skips[stopNew] || 0) + 1; noteSkip(sym, sig, stopNew); continue }
-        if (rule.maxPos > 0 && taken >= rule.maxPos) { skips['limite posizioni al giorno'] = (skips['limite posizioni al giorno'] || 0) + 1; noteSkip(sym, sig, 'limite posizioni al giorno'); continue }
-        const size = sizing(s, balance)
+        if (openMode) {
+          if (open.length >= maxOpen) { skips['posti pieni (posizioni aperte insieme)'] = (skips['posti pieni (posizioni aperte insieme)'] || 0) + 1; noteSkip(sym, sig, 'posti pieni'); continue }
+        } else if (rule.maxPos > 0 && taken >= rule.maxPos) { skips['limite posizioni al giorno'] = (skips['limite posizioni al giorno'] || 0) + 1; noteSkip(sym, sig, 'limite posizioni al giorno'); continue }
+        const size0 = sizing(s, balance)
+        // posizioni aperte insieme: margine = capitale / N (tutto il capitale diviso in N parti uguali)
+        const size = openMode ? { capital: size0.capital, margin: size0.capital / maxOpen, notional: size0.capital / maxOpen * s.leverage } : size0
         if (!(size.margin >= 1)) { skips['capitale insufficiente'] = (skips['capitale insufficiente'] || 0) + 1; noteSkip(sym, sig, 'capitale insufficiente'); continue }
         // entrata a mercato: slittamento contro di te; lo stop si calcola dal prezzo eseguito, come nel Reale
-        const fill = sig.entry * (1 + sig.side * slipOf(sym))
+        const fill = sig.entry * (1 + sig.side * inSlip(sym))
         const mo = minOrder?.[sym]
         if (mo) {
           const f = 10 ** (mo.basePrecision ?? 8), q = Math.floor(size.notional / fill * f + 1e-9) / f

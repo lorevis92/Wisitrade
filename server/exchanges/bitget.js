@@ -339,11 +339,13 @@ export async function closePartial({ symbol, side, qty }) {
 export async function positionHistory(perp, positionId) {
   const { side, cTime } = parseId(positionId || '')
   const d = await get('/api/v2/mix/position/history-position', { productType: PT, symbol: perp, limit: '50', ...(cTime ? { startTime: String(cTime - 10 * MIN), endTime: String(Date.now()) } : {}) })
+  // l'API chiama l'ora di apertura `ctime` (minuscolo); `cTime` solo per sicurezza se un giorno cambiasse
+  const ct = x => +(x.ctime ?? x.cTime)
   const list = (d?.list || []).filter(x => x.symbol === perp && (!positionId || sideOf(x.holdSide) === side))
-  const p = cTime ? list.slice().sort((a, b) => Math.abs(+a.cTime - cTime) - Math.abs(+b.cTime - cTime)).find(x => Math.abs(+x.cTime - cTime) < 5 * MIN) : list[0]
+  const p = cTime ? list.slice().sort((a, b) => Math.abs(ct(a) - cTime) - Math.abs(ct(b) - cTime)).find(x => Math.abs(ct(x) - cTime) < 5 * MIN) : list[0]
   if (!p) return null
   const fee = n(p.openFee) !== null || n(p.closeFee) !== null ? -(Math.abs(n(p.openFee) || 0) + Math.abs(n(p.closeFee) || 0)) : null
-  return { closePrice: n(p.closeAvgPrice), fee, funding: n(p.totalFunding), realizedPNL: n(p.netProfit), liqQty: null, liqPrice: null, raw: { ...p, entryPrice: p.openAvgPrice, closePrice: p.closeAvgPrice, maxQty: p.openTotalPos, realizedPNL: p.netProfit, funding: p.totalFunding, fee, ctime: p.cTime, mtime: p.uTime } }
+  return { closePrice: n(p.closeAvgPrice), fee, funding: n(p.totalFunding), realizedPNL: n(p.netProfit), liqQty: null, liqPrice: null, raw: { ...p, entryPrice: p.openAvgPrice, closePrice: p.closeAvgPrice, maxQty: p.openTotalPos, realizedPNL: p.netProfit, funding: p.totalFunding, fee, ctime: ct(p), mtime: +(p.utime ?? p.uTime) } }
 }
 // Esecuzioni del titolo in un intervallo (confronto serale)
 export async function historyTrades(perp, { startTime, endTime } = {}) {

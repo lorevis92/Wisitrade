@@ -38,6 +38,10 @@ export const STRATEGY_DEFAULTS = {
   giveback: 0.4,          // protezione guadagno: esce se restituisce questa quota
   room: 1,                // spazio minimo dal livello più vicino, in multipli del movimento già fatto
   maxPos: 10,             // posizioni al giorno
+  // Solo Simulazione (il Reale usa sempre il limite di posizioni al giorno, vedi settingsFor):
+  posMode: 'day',         // 'day' = al massimo maxPos trade al giorno | 'open' = al massimo maxOpen posizioni aperte insieme
+  maxOpen: 10,            // con posMode 'open': N posizioni insieme, margine per trade = capitale / N (marginPct non conta)
+  slipLive: true,         // slittamento misurato nel Reale dell'exchange per tipo d'entrata e d'uscita (server/slippage.js) al posto di slip
   stale: 'run',           // trade fermi dopo 60 min: run | half | close
   fee: 0.06,              // commissione per lato in % (Simulazione; nel Reale quella vera dell'exchange)
   // Liquidazione (margine isolato) e costi
@@ -68,6 +72,8 @@ export const OPTIONS = {
   giveback: [0, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6],
   room: [0, 0.25, 0.5, 0.75, 1, 1.5],
   maxPos: [...Array.from({ length: 40 }, (_, i) => i + 1), 0], // da 1 a 40, più nessun limite
+  maxOpen: Array.from({ length: 40 }, (_, i) => i + 1),
+  posMode: ['day', 'open'],
   maxDayLoss: [0, 3, 5, 7.5, 10, 15, 20, 30],
   maxTotalLoss: [0, 10, 15, 20, 25, 30, 40, 50],
   brakePct: [0, 3, 5, 8, 10, 15],
@@ -99,6 +105,7 @@ export const LABELS = {
   giveback: Object.fromEntries(OPTIONS.giveback.map(v => [v, v ? `esci se restituisci il ${Math.round(v * 100)}%` : 'spenta'])),
   room: { 0: 'nessun controllo', 0.25: 'almeno un quarto del movimento', 0.5: 'almeno metà del movimento', 0.75: 'almeno 3/4 del movimento', 1: 'almeno tutto il movimento', 1.5: 'almeno 1,5 volte il movimento' },
   maxPos: { 0: 'nessun limite' },
+  posMode: { day: 'posizioni al giorno', open: 'posizioni aperte insieme (margine = capitale / N)' },
   stale: { run: 'lascia correre', half: 'dimezza lo stop', close: 'chiudi se in perdita' },
   npMin: { 0: 'spenta' },
   halfAt: { 0: 'spenta' },
@@ -129,6 +136,9 @@ export function normalizeSettings(s = {}) {
   out.leverage = Math.min(Math.max(out.leverage || 1, 1), 20)
   out.marginPct = Math.min(Math.max(Math.round((out.marginPct || 10) * 2) / 2, 1), 100) // a passi di 0,5%
   out.maxPos = Math.min(Math.max(Math.round(out.maxPos) || 0, 0), 40)
+  if (!['day', 'open'].includes(out.posMode)) out.posMode = 'day'
+  out.maxOpen = Math.min(Math.max(Math.round(out.maxOpen) || 10, 1), 40)
+  out.slipLive = out.slipLive !== false
   out.capitalPct = Math.min(Math.max(out.capitalPct || 100, 1), 100)
   out.capitalFixed = Math.max(out.capitalFixed || 0, 0)
   if (!['fixed', 'percent', 'dedicated'].includes(out.capitalMode)) out.capitalMode = 'percent'
@@ -147,7 +157,12 @@ export function normalizeSettings(s = {}) {
 // Capitale da usare e dimensione di ogni trade a partire dal saldo della piattaforma
 // Impostazioni di un conto: nel Reale, se non è mai stato scelto, il capitale è "dedicato" (default)
 // mode = chiave del conto (live, live:bitget…): il Reale di ogni exchange parte con il capitale dedicato
-export const settingsFor = (mode, raw = {}) => normalizeSettings(String(mode).split(':')[0] === 'live' && !raw?.capitalMode ? { ...raw, capitalMode: 'dedicated' } : raw)
+// Il Reale usa sempre il limite di posizioni al giorno: la regola delle posizioni aperte insieme (posMode 'open') è solo della Simulazione.
+export const settingsFor = (mode, raw = {}) => {
+  const live = String(mode).split(':')[0] === 'live'
+  const s = normalizeSettings(live && !raw?.capitalMode ? { ...raw, capitalMode: 'dedicated' } : raw)
+  return live ? { ...s, posMode: 'day' } : s
+}
 
 // Capitale da usare. platformBalance = saldo (nel Reale il saldo totale dell'exchange, equity: non il saldo libero,
 // altrimenti ogni posizione aperta rimpicciolirebbe le successive).

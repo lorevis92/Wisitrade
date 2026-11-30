@@ -190,7 +190,9 @@ function SimSetup({ r }) {
       <div className="kv" style={{ marginTop: 6 }}><span className="sec">Dimensione dei trade</span>
         <span className="mono">{compound ? `${s.capitalMode === 'dedicated' ? 'capitale dedicato (100% del saldo)' : num(s.capitalPct) + '% del saldo'} · margine ${s.marginPct}% · ${s.leverage}x` : `${num(s.capitalFixed)} USDT fissi · margine ${s.marginPct}% · ${s.leverage}x`}</span></div>
       <div className="note">{compound ? 'Interesse composto: ogni trade si calcola sul saldo del momento, quindi i guadagni fanno crescere i trade successivi.' : 'Senza interesse composto: ogni trade ha la stessa dimensione, qualunque sia il saldo. Su periodi lunghi il risultato in % è più basso che con "% saldo".'}</div>
-      <div className="kv"><span className="sec">Commissione · slittamento · funding</span><span className="mono">{num(s.fee)}% · {num(s.slip)}% · {num(s.funding)}%</span></div>
+      <div className="kv"><span className="sec">Commissione · slittamento · funding</span><span className="mono">{num(s.fee)}% · {r.slipKinds ? `misurato nel Reale (entrata ${num(+r.slipKinds.in_veloce.pct.toFixed(3))}%)` : `${num(s.slip)}%`} · {num(s.funding)}%</span></div>
+      {r.slipKinds && <div className="note">Slittamento per tipo usato: {SLIP_NAMES.map(([k, l]) => `${l} ${num(+r.slipKinds[k].pct.toFixed(3))}%${k === 'freno' && r.slipKinds.freno.step ? ` + ${num(+r.slipKinds.freno.step.toFixed(3))}% per posizione` : ''}${r.slipKinds[k].src === 'vivo' ? '' : ' (predefinito)'}`).join(' · ')}.</div>}
+      {s.posMode === 'open' && <div className="kv"><span className="sec">Posizioni</span><span className="mono">al massimo {s.maxOpen} aperte insieme · margine = capitale / {s.maxOpen}</span></div>}
     </div>
   )
 }
@@ -307,12 +309,25 @@ function Results({ r, onTrade }) {
   )
 }
 
+// partenza se le regole del Reale non si possono leggere: valori del codice con il freno all'8% come nel Reale
+const SIM_DEFAULTS = { ...STRATEGY_DEFAULTS, brakePct: 8, onlyBitunix: true }
+// nomi dei tipi di slittamento misurati nel Reale (server/slippage.js)
+const SLIP_NAMES = [['in_veloce', 'entrata'], ['candela', 'uscite a candela chiusa'], ['segue', 'stop e stop che segue'], ['chiusura', '15:59'], ['freno', 'freno']]
+// regole e titoli del Reale dell'exchange per la Simulazione: stesse regole, solo i titoli attivi oggi operabili, capitale
+// della Simulazione (% del saldo), slittamento misurato
+async function liveRulesFor(ex) {
+  const v = await get(`/api/strategy?ex=${ex}`)
+  if (!v?.settings) throw new Error(v?.why || 'impostazioni del Reale non disponibili')
+  const off = new Set((v.operable?.list || []).map(x => x.symbol))
+  return normalizeSettings({ ...v.settings, symbols: v.settings.symbols.filter(x => !off.has(x)), capitalMode: 'percent', capitalPct: 100, onlyBitunix: true, posMode: 'day', slipLive: true })
+}
+
 export default function Simulation({ onAuthError }) {
   // exchange simulato (ricordato nel browser); impostazioni, capitale, periodo e risultato separati per exchange
   const [ex, setExRaw] = useState(() => { const e = load('simEx', 'bitunix'); return EX_LIST.includes(e) ? e : 'bitunix' })
   const X = EXCHANGES[ex]?.name || ex
   const [status, setStatus] = useState(null)
-  const [s, setS] = useState(() => normalizeSettings(load(keyFor(ex, 'simSettings'), STRATEGY_DEFAULTS)))
+  const [s, setS] = useState(() => normalizeSettings(load(keyFor(ex, 'simSettings'), SIM_DEFAULTS)))
   const [capital, setCapital] = useState(() => load(keyFor(ex, 'simCapital'), 300))
   const [period, setPeriod] = useState(() => load(keyFor(ex, 'simPeriod'), '1m'))
   const [custom, setCustom] = useState(() => load(keyFor(ex, 'simCustom'), { from: '', to: '' }))
@@ -339,7 +354,7 @@ export default function Simulation({ onAuthError }) {
     results.current[ex] = result
     save('simEx', e)
     setExRaw(e)
-    setS(normalizeSettings(load(keyFor(e, 'simSettings'), STRATEGY_DEFAULTS)))
+    setS(normalizeSettings(load(keyFor(e, 'simSettings'), SIM_DEFAULTS)))
     setCapital(load(keyFor(e, 'simCapital'), 300))
     setPeriod(load(keyFor(e, 'simPeriod'), '1m'))
     setCustom(load(keyFor(e, 'simCustom'), { from: '', to: '' }))
@@ -350,7 +365,17 @@ export default function Simulation({ onAuthError }) {
   useEffect(() => { refreshStatus() }, [refreshStatus])
 
   const set = (k, v) => setS(d => ({ ...d, [k]: v }))
-  const sz = sizing(s, +capital || 0)
+  // regole e titoli del Reale: la prima volta per ogni exchange da sole (poi con il pulsante), così la Simulazione parte da
+  // quello che fa il Reale (freno compreso) e solo dai titoli operabili
+  const [aligning, setAligning] = useState(false)
+  const alignLive = useCallback(async (e = ex, quiet = false) => {
+    setAligning(true)
+    try { const ns = await liveRulesFor(e); setS(ns); save(`simAlign1:${e}`, Date.now()); if (!quiet) setErr(null) } catch (x) { if (!quiet) setErr(x.message) } finally { setAligning(false) }
+  }, [ex])
+  useEffect(() => { if (!load(`simAlign1:${ex}`, null)) alignLive(ex, true) }, [ex]) // eslint-disable-line react-hooks/exhaustive-deps
+  const sz0 = sizing(s, +capital || 0)
+  // con le posizioni aperte insieme il margine per trade è il capitale diviso N
+  const sz = s.posMode === 'open' ? { capital: sz0.capital, margin: sz0.capital / s.maxOpen, notional: sz0.capital / s.maxOpen * s.leverage } : sz0
   const mins = useMins(ex)
   const range = useMemo(() => {
     if (!status?.first) return null
@@ -437,13 +462,30 @@ export default function Simulation({ onAuthError }) {
           <Select label="Leva" value={s.leverage} options={OPTIONS.leverage} fmt={v => `${v}x`} onChange={v => set('leverage', v)}
             hint={<>posizione da <b className="mono" style={{ color: 'var(--text)' }}>{fmtUsd(sz.notional)} USDT</b></>} />
           <PositionsField s={s} set={set} />
+          <div className="field">
+            <span className="lab">Limite delle posizioni</span>
+            <div className="seg small">
+              <button className={s.posMode !== 'open' ? 'on' : ''} onClick={() => set('posMode', 'day')}>Al giorno</button>
+              <button className={s.posMode === 'open' ? 'on' : ''} onClick={() => set('posMode', 'open')}>Aperte insieme</button>
+            </div>
+            {s.posMode === 'open'
+              ? <><select value={s.maxOpen} onChange={e => set('maxOpen', +e.target.value)}>{OPTIONS.maxOpen.map(v => <option key={v} value={v}>{v} posizioni insieme</option>)}</select>
+                <span className="note">margine per trade = capitale / {s.maxOpen} = <b className="mono" style={{ color: 'var(--text)' }}>{fmtUsd(sz.margin)} USDT</b>; un posto liberato si riusa dentro la finestra d'entrata. Il margine % e le posizioni al giorno non contano. Solo Simulazione: il Reale resta con il limite al giorno.</span></>
+              : <span className="note">come il Reale: al massimo le posizioni al giorno scelte sopra.</span>}
+          </div>
           <Select label="Commissione per lato" value={s.fee} options={OPTIONS.fee} fmt={v => `${num(v)}%`} onChange={v => set('fee', v)}
             hint={`${X} taker 0,06%, sul valore della posizione`} />
-          <Select label="Slittamento per lato" value={s.slip} options={OPTIONS.slip} fmt={v => `${num(v)}%`} onChange={v => set('slip', v)}
-            hint="su entrata e uscita a mercato" />
+          {s.slipLive
+            ? <div className="field"><span className="lab">Slittamento</span><span className="mono" style={{ padding: '9px 0' }}>misurato nel Reale {X}</span><span className="note">per tipo d'entrata e d'uscita, dagli ultimi 30 trade del Reale {X} (pagina Reale, «Slittamento nel Reale»)</span></div>
+            : <Select label="Slittamento per lato" value={s.slip} options={OPTIONS.slip} fmt={v => `${num(v)}%`} onChange={v => set('slip', v)}
+              hint="su entrata e uscita a mercato" />}
           <Select label="Funding medio" value={s.funding} options={OPTIONS.funding} fmt={v => `${num(v)}% a periodo`} onChange={v => set('funding', v)}
             hint={`pagato a ogni orario del funding di ${X} con la posizione aperta`} />
         </div>
+        <label className="toggle">
+          <span>Slittamento misurato nel Reale {X}<div className="note">Entrate, uscite a candela chiusa, stop, chiusura delle 15:59 e freno con lo slittamento vero di {X} per quel tipo, al posto di una cifra fissa per lato.</div></span>
+          <input type="checkbox" checked={!!s.slipLive} onChange={e => set('slipLive', e.target.checked)} />
+        </label>
         <label className="toggle">
           <span>Solo titoli operabili su {X}<div className="note">Usa solo i titoli che oggi {X} accetta via API: lo stesso elenco con cui il Reale {X} sceglie i titoli.</div></span>
           <input type="checkbox" checked={!!s.onlyBitunix} onChange={e => set('onlyBitunix', e.target.checked)} />
@@ -452,6 +494,7 @@ export default function Simulation({ onAuthError }) {
         <div className="note">Il minimo per ordine di {X} vale anche qui: i trade sotto il minimo non si aprono, come nel Reale.</div>
       </div>
 
+      <button className="btn ghost" style={{ marginBottom: 12 }} disabled={aligning || busy} onClick={() => alignLive(ex)}>{aligning ? 'Carico le regole del Reale…' : `Usa regole e titoli del Reale ${X}`}</button>
       <RulesCard s={s} set={set} showFee={false} sim X={X} />
       <PresetsCard current={normalizeSettings(s)} onLoad={st => setS(normalizeSettings(st))} />
 

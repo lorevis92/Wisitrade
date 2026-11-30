@@ -23,6 +23,16 @@ Codice: `server/slippage.js`, calcolo serale in `server/compare.js`. Prove: `nod
   - Stop dell'exchange, liquidazioni e chiusure a mano non contano.
 - **Valori:** costo in % del prezzo letto, positivo = peggio per te. Una media a favore conta 0. Con meno di 5 trade di un tipo resta il valore predefinito 0,05%, e si vede quanti trade ci sono.
 
+La Simulazione li usa al posto dello slittamento fisso, con l'interruttore «Slittamento misurato nel Reale X» acceso di default:
+
+- entrata = entrata veloce;
+- uscite secondo il motivo (candela, segue per stop e stop che segue, chiusura);
+- freno = base + passo × posizione.
+
+Limite: la Simulazione entra alla soglia, quindi il pezzo soglia → prezzo letto non è contato.
+
+Su Bitget le uscite si misurano dal 30/11/2026, quando è stato corretto lo storico delle posizioni (campo `ctime`) e ricalcolati i trade passati (docs/regole-strategia.md).
+
 Fino al 30 novembre 2026 questi valori servivano anche ai prezzi della Prova, che ora non c'è più. Le misure qui sotto sono il referto da cui la misura è nata.
 
 ## 1. Referto: perché il Reale non ha chiuso BE alle 9:45 (11 novembre)
