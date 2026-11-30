@@ -9,7 +9,7 @@ Le regole restano quelle di `shared/engine.js`, uguali per tutti. La Simulazione
 
 ## Ogni exchange è un conto a sé
 
-Prova e Reale esistono per ogni exchange e ognuno ha le sue cose:
+Il Reale esiste per ogni exchange e ognuno ha le sue cose:
 
 - interruttore acceso/spento;
 - impostazioni e configurazione attiva;
@@ -25,14 +25,16 @@ Gli exchange accesi girano in contemporanea. Dati e risultati non si mescolano m
 
 La chiave è la colonna `mode` di `wt_accounts` e `wt_positions`:
 
-| | Prova | Reale |
-|---|---|---|
-| Bitunix | `paper` | `live` |
-| Bitget | `paper:bitget` | `live:bitget` |
+| | Reale |
+|---|---|
+| Bitunix | `live` |
+| Bitget | `live:bitget` |
+
+Le chiavi sono in `shared/venues.js` (`ACCOUNT_KEYS`). Fino al 30 novembre 2026 c'era anche la Prova (`paper`, `paper:bitget`): le sue righe restano nel database ma non vengono mai lette né eseguite (SQL facoltativo per toglierle in docs/pulizia-database.md).
 
 Bitunix tiene le chiavi di prima, quindi conti, storico, impostazioni e statistiche esistenti sono diventati la sezione Bitunix senza nessuna migrazione dei dati.
 
-Le chiavi di `wt_meta` per conto usano la stessa chiave del conto, per esempio `capital:live:bitget`, `claim:live:bitget:<giorno>:<titolo>` e `active:paper:bitget`. Quelle per exchange hanno il suffisso dell'exchange; Bitunix non ha suffisso:
+Le chiavi di `wt_meta` per conto usano la stessa chiave del conto, per esempio `capital:live:bitget`, `claim:live:bitget:<giorno>:<titolo>` e `active:live:bitget`. Quelle per exchange hanno il suffisso dell'exchange; Bitunix non ha suffisso:
 
 | Cosa | Bitunix | Bitget |
 |---|---|---|
@@ -41,7 +43,7 @@ Le chiavi di `wt_meta` per conto usano la stessa chiave del conto, per esempio `
 | Preparazione del Reale | `preset:<giorno>` | `preset:bitget:<giorno>` |
 | Costo delle posizioni chiuse subito | `closecost:<giorno>` | `closecost:bitget:<giorno>` |
 | Titoli rifiutati | `api:marks` | `api:marks:bitget` |
-| Slittamento per la Prova | `liveslip` | `liveslip:bitget` |
+| Slittamento vero per tipo (docs/slittamento-reale.md) | `liveslip` | `liveslip:bitget` |
 | Confronto serale | `cmp:<giorno>` | `cmp:bitget:<giorno>` |
 | Aperture del controllo veloce | `fast:opens:<giorno>` | `fast:opens:bitget:<giorno>` |
 | Coppie e limiti | `pairs`, `bitunix:limits` | `bitget:pairs`, `bitget:limits` |
@@ -109,7 +111,7 @@ Le scritture sono provate solo su un Bitget finto (`tests/exchanges.test.mjs`): 
 Altri limiti:
 
 - la verifica a posteriori dello storico degli stop (`auditStops`, docs/stop-bitunix.md) c'è solo per Bitunix;
-- nel confronto serale ogni exchange usa il suo archivio; il Reale e la Prova usano l'indice di attività calcolato sulle candele di Bitunix (comune a tutti).
+- nel confronto serale ogni exchange usa il suo archivio; il Reale usa l'indice di attività calcolato sulle candele di Bitunix (comune a tutti).
 
 ## Titoli operabili per exchange
 
@@ -128,13 +130,9 @@ Nella pagina usano la lista dell'exchange della sezione:
 - l'avviso sui titoli sotto il minimo per ordine, con la quantità minima e i 5 USDT di Bitget;
 - la scelta dei titoli: i non operabili sono barrati e c'è il pulsante "tutti gli operabili su …".
 
-## Prova
-
-C'è una Prova per ogni exchange, con lo slittamento misurato sul Reale dello stesso exchange (`liveslip:bitget`). Finché il Reale Bitget ha meno di 5 trade di un tipo, vale lo 0,05%.
-
 ## Interfaccia
 
-In Prova e in Reale si sceglie in alto **Bitunix**, **Bitget** o **Totale**.
+Nel Reale si sceglie in alto **Bitunix**, **Bitget** o **Totale**.
 
 - **Bitunix e Bitget** mostrano le stesse cose di prima, con il nome dell'exchange.
 - **Totale** mostra solo il bilancio economico, per exchange e sommato: risultato, capitale, numero di trade, percentuale vincenti e costi (commissioni e funding). Non c'è l'elenco dei trade.
@@ -146,7 +144,6 @@ SQL da eseguire una volta su Supabase, già in fondo a `supabase/schema.sql`:
 ```sql
 alter table wt_accounts drop constraint if exists wt_accounts_mode_check;
 alter table wt_accounts add constraint wt_accounts_mode_check check (mode ~ '^(paper|live)(:[a-z0-9]+)?$');
-insert into wt_accounts (mode, enabled, balance, start_balance) values ('paper:bitget', false, 300, 300) on conflict (mode) do nothing;
 insert into wt_accounts (mode, enabled, balance, start_balance) values ('live:bitget', false, 0, 0) on conflict (mode) do nothing;
 ```
 
@@ -179,7 +176,7 @@ La pagina mostra il periodo disponibile nell'archivio dell'exchange scelto e da 
 - peggior calo;
 - periodo con dati e titoli con dati.
 
-Anche il confronto serale (Reale · Prova · Simulazione) usa l'archivio e i limiti del suo exchange.
+Anche il confronto serale (Reale · Simulazione) usa l'archivio e i limiti del suo exchange.
 
 ### Archivio per exchange
 

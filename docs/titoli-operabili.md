@@ -128,11 +128,9 @@ Periodo: tutto l'archivio, dal 1° marzo al 6 novembre 2026. Stesso motore dell'
 - **Fuori dai 115 c'è poco altro:** tra tutti i titoli USA di Bitunix in archivio solo PAYP (bassa liquidità) è operabile via API in più.
 - **Si può chiedere a Bitunix** (supporto o account manager) di abilitare le API sulle coppie che servono: quando `isApiSupported` diventa `true`, il titolo rientra da solo.
 
-## 5. Prova = stessa lista del Reale
+## 5. Dove vale la lista
 
-Il Prova usa **sempre** la stessa lista di titoli operabili del Reale. Ci sono due ragioni:
-- il confronto Reale–Prova (slittamento, risultato per trade) è onesto;
-- il Prova non mostra guadagni su titoli che il Reale non può comprare.
+Il Reale usa **sempre** e solo la lista dei titoli operabili. (Fino al 30 novembre 2026 la usava anche la Prova, ora tolta.)
 
 Vale anche per il controllo veloce dell'apertura e per la preparazione delle 9:05 (margine e leva solo sui titoli operabili). Nella Simulazione invece l'opzione si può spegnere, per vedere il confronto con tutti i titoli.
 

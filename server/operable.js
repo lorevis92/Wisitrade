@@ -1,11 +1,10 @@
-// Titoli operabili via API, per exchange (Prova e Reale di quell'exchange; la Simulazione con l'opzione "solo titoli operabili"
-// usa la lista di Bitunix). Due fonti:
+// Titoli operabili via API, per exchange (il Reale di quell'exchange; la Simulazione con l'opzione "solo titoli operabili"
+// usa la lista dell'exchange simulato). Due fonti:
 //  1. le coppie dell'exchange (adattatore, notTradable): Bitunix = campo isApiSupported di trading_pairs ("This trading pair
 //     does not currently support trading via OpenAPI"); Bitget = perpetuo USDT sul titolo presente e negoziabile.
 //  2. quello che succede davvero nel Reale: un titolo che l'exchange rifiuta (ordine, oppure stop loss non impostabile) viene
 //     segnato qui (wt_meta `api:marks` per Bitunix, `api:marks:<exchange>` per gli altri) e non si tenta più per RECHECK_DAYS
 //     giorni; poi si riprova da solo.
-// Prova e Reale dello stesso exchange usano sempre la stessa lista (così il confronto è onesto).
 import { getMeta, setMeta } from './db.js'
 import { adapter } from './exchanges/index.js'
 import { exSuffix, exName, DEFAULT_EX } from '../shared/venues.js'

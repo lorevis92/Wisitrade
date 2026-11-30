@@ -1,4 +1,4 @@
-// Parti della pagina Strategia usate da Prova, Reale e Simulazione: regole e impostazioni salvate.
+// Parti della pagina Strategia usate da Reale e Simulazione: regole e impostazioni salvate.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { get, post } from '../lib/api.js'
 import { OPTIONS, LABELS, ORIGINAL_SYMBOLS, NEW_SYMBOLS, LOW_LIQ_SYMBOLS, LEV_SYMBOLS, normalizeSettings } from '@shared/opening.js'
@@ -34,7 +34,7 @@ const ALL_SYMBOLS = GROUPS.flatMap(g => g.list)
 const nameOf = x => ASSET_MAP[x]?.name || x
 const norm = t => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 
-// off = titoli non operabili sull'exchange della sezione ({ SIMBOLO: motivo }), X = nome dell'exchange (solo Prova e Reale)
+// off = titoli non operabili sull'exchange della sezione ({ SIMBOLO: motivo }), X = nome dell'exchange (solo Reale)
 export function SymbolPicker({ symbols, onChange, off = null, X = null }) {
   const [query, setQuery] = useState('')
   const sel = useMemo(() => new Set(symbols), [symbols])
@@ -84,7 +84,7 @@ export function SymbolPicker({ symbols, onChange, off = null, X = null }) {
 }
 
 // Regole della strategia (sezione richiudibile)
-export function RulesCard({ s, set, showFee, feeLabel = 'Commissione per lato (Prova)', sim = false, X = 'Bitunix', off = null }) {
+export function RulesCard({ s, set, showFee, feeLabel = 'Commissione per lato', sim = false, X = 'Bitunix', off = null }) {
   return (
     <details className="card">
       <summary className="lab" style={{ cursor: 'pointer' }}>Regole della strategia · tocca per modificare</summary>
@@ -150,7 +150,7 @@ export function RulesCard({ s, set, showFee, feeLabel = 'Commissione per lato (P
   )
 }
 
-// Impostazioni salvate con un nome, in Supabase: le stesse per Prova, Reale e Simulazione
+// Impostazioni salvate con un nome, in Supabase: le stesse per Reale e Simulazione
 export function PresetsCard({ current, onLoad }) {
   const [data, setData] = useState(null)
   const [name, setName] = useState('')
@@ -214,7 +214,7 @@ export function PresetsCard({ current, onLoad }) {
           </div>
         ))}
       </div>}
-      <p className="note" style={{ marginTop: 8 }}>Tocca una versione per caricarla in questa scheda. Simulazione, Prova e Reale hanno impostazioni separate: caricare o cambiare una versione salvata non cambia Prova o Reale finché non premi Salva nella loro pagina.</p>
+      <p className="note" style={{ marginTop: 8 }}>Tocca una versione per caricarla in questa scheda. Simulazione e Reale hanno impostazioni separate: caricare o cambiare una versione salvata non cambia il Reale finché non premi Salva nella sua pagina.</p>
     </details>
   )
 }

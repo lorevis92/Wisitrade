@@ -15,7 +15,7 @@ const test = async (name, fn) => { try { await fn(); results.push(['OK', name]) 
 // ---------- Parte 1 ----------
 function harness({ s, prices, lock = null, maxRun = 6 * 60000, start = T(569, 0) }) {
   let clock = start
-  const calls = [], claims = new Set(), dayPos = [], skips = { paper: {}, live: {} }
+  const calls = [], claims = new Set(), dayPos = [], skips = { live: {} }
   let lockV = lock, opens = null
   const S = normalizeSettings(s)
   const deps = {
@@ -24,7 +24,7 @@ function harness({ s, prices, lock = null, maxRun = 6 * 60000, start = T(569, 0)
     getLock: async () => lockV, setLock: async v => { lockV = v; deps.lockHistory.push(v) }, lockHistory: [],
     getOpens: async () => opens, saveOpens: async (d, o) => { opens = { ...o } },
     prices: async () => prices(clock),
-    loadState: async () => ({ accounts: {}, active: [{ mode: 'paper', s: S, balance: 300 }, ...(s.extraAccount ? [s.extraAccount] : [])], dayPos, skips, preps: Object.fromEntries(S.symbols.map(x => [x, { ok: true, unit: 1, levels: x === 'NVDA' ? [{ p: 98.5, t: 'minimo di ieri' }] : [] }])), braked: {}, mindex: null }),
+    loadState: async () => ({ accounts: {}, active: [{ mode: 'live', s: S }, ...(s.extraAccount ? [s.extraAccount] : [])], dayPos, skips, preps: Object.fromEntries(S.symbols.map(x => [x, { ok: true, unit: 1, levels: x === 'NVDA' ? [{ p: 98.5, t: 'minimo di ieri' }] : [] }])), braked: {}, mindex: null }),
     entryEnv: async () => { const env = { skips: {}, skip: (m, sym, why) => { (env.skips[m] ||= {})[sym] = why; skips[m][sym] = why }, save: async () => {} }; return env },
     accountGate: async (env, ctx, acc) => ({ s: acc.s, mode: acc.mode, taken: dayPos.filter(p => p.mode === acc.mode), rule: { maxPos: acc.s.maxPos } }),
     openSignal: async (env, ctx, gate, dp, x) => {
@@ -57,8 +57,8 @@ await test('nessuna entrata prima delle 9:30; apertura = primo prezzo dalle 9:30
   assert.ok(a.at >= T(570, 16) && a.at <= T(570, 19), `segnale alle ${new Date(a.at).toISOString()}`)
   assert.ok(a.entry >= 101.25 && a.entry < 101.4)                       // prezzo letto appena oltre la soglia
   assert.equal(a.src, 'veloce')
-  assert.equal(h.skips.paper.MSFT, 'limite posizioni al giorno')
-  assert.match(h.skips.paper.NVDA, /troppo vicino/)                        // spazio dal livello
+  assert.equal(h.skips.live.MSFT, 'limite posizioni al giorno')
+  assert.match(h.skips.live.NVDA, /troppo vicino/)                        // spazio dal livello
   assert.ok(h.calls.every(c => c.at >= T(570)))
 })
 await test('ritardo d\'entrata 2 minuti: niente prima delle 9:32, poi entra se è ancora oltre la soglia', async () => {
@@ -73,10 +73,10 @@ await test('niente doppio ordine: il titolo preso non si riapre nei giri success
   assert.equal(h.calls.filter(c => c.sym === 'AAPL').length, 1)
 })
 await test('un altro controllo veloce attivo: si aspetta che finisca; il blocco dice al controllo ogni minuto quali modalità segue', async () => {
-  const h = harness({ s: { symbols: ['AAPL'], movePct: 1, room: 0, maxPos: 5 }, prices: P1, lock: { day: DAY, until: T(569, 40), modes: ['paper'] } })
+  const h = harness({ s: { symbols: ['AAPL'], movePct: 1, room: 0, maxPos: 5 }, prices: P1, lock: { day: DAY, until: T(569, 40), modes: ['live'] } })
   await runFast(h.deps)
   const first = h.deps.lockHistory[0]
-  assert.deepEqual(first.modes, ['paper'])
+  assert.deepEqual(first.modes, ['live'])
   assert.ok(first.until > T(570))
   assert.equal(h.lock.until, 0)                                          // rilasciato alla fine
   assert.equal(h.calls.length, 1)
@@ -85,7 +85,7 @@ await test('conto con filtro volume: non lo segue il controllo veloce (lo fa il 
   const S2 = normalizeSettings({ symbols: ['AAPL'], movePct: 1, room: 0, maxPos: 5, volIn: 1.5 })
   const h = harness({ s: { symbols: ['AAPL'], movePct: 1, room: 0, maxPos: 5, extraAccount: { mode: 'live', s: S2, balance: 300 } }, prices: P1 })
   await runFast(h.deps)
-  assert.deepEqual(h.deps.lockHistory[0].modes, ['paper'])
+  assert.deepEqual(h.deps.lockHistory[0].modes, ['live'])
 })
 
 // ---------- Parte 2: percorso completo nel Reale ----------
@@ -102,7 +102,6 @@ await test('Reale completo: entrata veloce con margine isolato, stop loss solo s
   const D = fakeDb({
     wt_accounts: [
       { mode: 'live', enabled: true, balance: 0, start_balance: 0, updated_at: 0, settings: { symbols: ['AAPL', 'MSFT'], capitalMode: 'dedicated', capitalDedicated: 300, maxPos: 10, leverage: 5, marginPct: 10, movePct: 1, room: 0, maxDayLoss: 10, brakePct: 0 } },
-      { mode: 'paper', enabled: false, balance: 300, start_balance: 300, updated_at: 0, settings: {} },
     ],
     wt_prep: ['AAPL', 'MSFT'].map(symbol => ({ day: DAY, symbol, data: { ok: true, unit: 2, levels: [], slotVol: {} }, created_at: 0 })),
     wt_meta: [

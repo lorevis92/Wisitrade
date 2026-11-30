@@ -1,5 +1,5 @@
-// Le tre schede della strategia: Simulazione, Prova, Reale (la scheda scelta sta nell'indirizzo, ?mode=sim|paper|live).
-const MODES = [['sim', 'Simulazione'], ['paper', 'Prova · capitale fittizio'], ['live', 'Reale']]
+// Le due schede della strategia: Simulazione e Reale (la scheda scelta sta nell'indirizzo, ?mode=sim|live).
+const MODES = [['sim', 'Simulazione'], ['live', 'Reale']]
 
 // liveLabel: nome della scheda Reale (la strategia opera su più exchange: l'exchange si sceglie sotto)
 export default function StrategyTabs({ mode, setMode, style, liveLabel }) {

@@ -1,8 +1,7 @@
 # Wisi Trade
 
 App personale (PWA) della strategia **Apertura USA** sui perpetual dei titoli USA, su **Bitunix** e **Bitget**. Ogni exchange è un conto a sé:
-- **Simulazione:** la strategia sulle candele da 1 minuto vere dell'exchange, con lo stesso motore di Prova e Reale (`shared/engine.js`).
-- **Prova:** tutto uguale, con capitale fittizio.
+- **Simulazione:** la strategia sulle candele da 1 minuto vere dell'exchange, con lo stesso motore del Reale (`shared/engine.js`).
 - **Reale:** ordini veri, bloccati finché non li sblocchi tu.
 
 Stack: GitHub + Vercel (app e API) + Supabase (database) + cron-job.org (controllo ogni minuto e controllo veloce dell'apertura). I dati arrivano dalle API degli exchange.
@@ -37,7 +36,7 @@ Copia la *Public Key* e la *Private Key*.
 | `VAPID_SUBJECT` | `mailto:` + la tua email |
 | `BITUNIX_API_KEY` / `BITUNIX_SECRET_KEY` | solo per il Reale su Bitunix (punto 6) |
 | `BITGET_API_KEY` / `BITGET_API_SECRET` / `BITGET_API_PASSPHRASE` | solo per il Reale su Bitget (punto 6) |
-| `LIVE_TRADING` | `off` (lascialo così finché provi in Prova) |
+| `LIVE_TRADING` | `off` finché non vuoi partire con gli ordini veri |
 
 4. **Deployments → Redeploy**, così le variabili diventano attive.
 
@@ -55,7 +54,7 @@ Se cron-job.org segna "timeout" ogni tanto non è un problema: su Vercel il cont
 
 Dalle 8:00 di New York l'app prepara i titoli (livelli di ieri e dei 5 giorni, volatilità, volume normale). Alle 9:30 parte la strategia.
 
-## 6. Reale (quando la Prova ti convince)
+## 6. Reale
 1. Sull'exchange crea una API key con **solo permesso di trading, MAI prelievi** e mettila su Vercel.
 2. Imposta `LIVE_TRADING=on` e fai **Redeploy**. È l'interruttore generale: con `off` non parte nessun ordine vero.
 3. In **Reale** scegli l'exchange, il capitale dedicato e le regole, poi **Avvia la strategia**.
@@ -66,7 +65,7 @@ Inizia con poco capitale e controlla le prime operazioni sull'exchange.
 ## 7. Simulazione
 1. Scegli **Simula su Bitunix** o **Simula su Bitget**. La prima volta premi **Completa lo scaricamento**: l'archivio si scarica a blocchi e riparte da dove si era fermato. Poi si aggiorna da solo fuori orario.
 2. Scegli capitale, regole e periodo e premi **Avvia la simulazione**. Tocca un trade per vedere il grafico della sua giornata.
-3. **Impostazioni salvate:** le salvi con un nome e le ricarichi in Prova, Reale o Simulazione.
+3. **Impostazioni salvate:** le salvi con un nome e le ricarichi nel Reale o nella Simulazione.
 
 ## Prove e comandi utili
 - `npm test`: tutte le prove (`tests/*.test.mjs`), nessuna chiamata vera.

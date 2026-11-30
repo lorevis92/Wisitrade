@@ -9,7 +9,7 @@ Il capitale dedicato si divide in parti uguali. Ogni trade ha come margine la pe
 - **Arrotondamento:** la quantità si arrotonda per difetto alla precisione dell'exchange, quindi il valore della posizione può essere un po' sotto (molto sotto sui titoli con prezzo alto e passo 0,01, per esempio GEV o LITE su Bitget).
 - **Exchange:** la regola vale per ogni exchange (`openSignal` in `server/strategy.js`, `sizing` in `shared/opening.js`).
 - **Pannello capitale:** usa la stessa base (`/api/strategy`, `src/pages/Strategy.jsx`).
-- **Prova e Simulazione:** calcolano già così. La base è il saldo del conto di prova o della simulazione, che cambia solo alla chiusura dei trade.
+- **Simulazione:** calcola già così. La base è il saldo della simulazione, che cambia solo alla chiusura dei trade.
 
 Prove: `node tests/sizing.test.mjs` usa un Bitunix finto in cui il saldo libero scende con il margine di ogni posizione aperta:
 

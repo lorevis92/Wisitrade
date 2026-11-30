@@ -1,8 +1,8 @@
-// Registrazione dei dati dal vivo (Prova e Reale) per confrontare ogni giorno quello che succede davvero con la
+// Registrazione dei dati dal vivo del Reale per confrontare ogni giorno quello che succede davvero con la
 // Simulazione (server/compare.js). Solo registrazione: niente qui cambia quando o come si apre o si chiude un trade.
 // Cosa si salva e dove: docs/dati-dal-vivo.md.
 //  - per ogni trade: exchange.rec nella riga di wt_positions (entrata, stato del conto, massimo e minimo toccati, uscite)
-//  - segnali (aperti e scartati): wt_meta `sig:<giorno>:<conto>:<titolo>` (lista di eventi; conto = paper, live, paper:bitget…)
+//  - segnali (aperti e scartati): wt_meta `sig:<giorno>:<conto>:<titolo>` (lista di eventi; conto = live, live:bitget…)
 //  - impostazioni e capitale del giorno: wt_meta `dayset:<modalità>:<giorno>` (scritta una volta, alle 9:25)
 import { db, q } from './db.js'
 
@@ -97,7 +97,7 @@ const clean = e => Object.fromEntries(Object.entries(e).filter(([k, v]) => k !==
 export async function dayEvents(day) {
   const rows = await q(db().from('wt_meta').select('key, value').like('key', `sig:${day}:%`))
   // chiave sig:<giorno>:<conto>:<titolo>; il conto può contenere ':' (es. live:bitget)
-  const out = { paper: {}, live: {} }
+  const out = { live: {} }
   const pre = `sig:${day}:`
   for (const r of rows) { const rest = r.key.slice(pre.length), i = rest.lastIndexOf(':'); (out[rest.slice(0, i)] ||= {})[rest.slice(i + 1)] = r.value }
   return out

@@ -122,7 +122,7 @@ Senza costi la media di tutte le regole è +0,09% per trade. Il margine c'è, ma
 - **Dipende da pochi titoli:** NBIS, DRAM, BNC, SNDK, WDC e CRCL portano più di metà del guadagno di tutto il periodo.
 - **Varia di mese in mese:** settembre +0,68%, ottobre −0,19%, novembre +0,51%.
 - **Sui 32 operabili**, gli unici che Prova e Reale possono usare, la regola scelta sul loro 70% perde sul 30%, e nessuna delle 20 migliori resta positiva.
-- **I costi veri del Reale sono più alti:** entrata veloce −0,12%, uscite dell'app −0,10/−0,13% (`docs/be-e-prova-realistica.md`). È più del caso 0,08%.
+- **I costi veri del Reale sono più alti:** entrata veloce −0,12%, uscite dell'app −0,10/−0,13% (`docs/slittamento-reale.md`). È più del caso 0,08%.
 - **Troppe prove:** con 1.436 regole che hanno almeno 100 casi, la migliore sul 70% può sembrare buona anche solo per caso. Che sui 32 non ne regga nessuna lo conferma.
 
 ## 3. Strategia attuale: segnali a favore e contro il gap

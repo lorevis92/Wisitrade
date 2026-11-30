@@ -1,4 +1,4 @@
-// Panoramica dei risultati per mese e per giorno (Simulazione, Prova e Reale).
+// Panoramica dei risultati per mese e per giorno (Simulazione e Reale).
 // days: [{ day: 'YYYY-MM-DD', n: trade, wins, pnl: USDT, pct: % sul capitale di inizio giornata, cap: capitale di inizio giornata }]
 // Toccando un mese si apre la griglia dei suoi giorni; toccando un giorno si filtra l'elenco dei trade (onDay).
 import { useMemo, useState } from 'react'

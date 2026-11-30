@@ -15,17 +15,17 @@ import { EXCHANGES, EX_LIST } from '@shared/venues.js'
 // Chiavi API da mettere su Vercel per ogni exchange (solo permessi di trading, mai prelievi)
 const KEYS_HINT = { bitunix: 'BITUNIX_API_KEY e BITUNIX_SECRET_KEY', bitget: 'BITGET_API_KEY, BITGET_API_SECRET e BITGET_API_PASSPHRASE' }
 
-// Totale di Prova o Reale: solo il bilancio economico, diviso per exchange e sommato (niente elenco dei trade)
-function TotalView({ mode }) {
+// Totale del Reale: solo il bilancio economico, diviso per exchange e sommato (niente elenco dei trade)
+function TotalView() {
   const [v, setV] = useState(null)
   const [err, setErr] = useState(null)
   useEffect(() => {
     let on = true
-    const go = () => get(`/api/strategy/total?mode=${mode}`).then(x => { if (on) { setV(x); setErr(null) } }).catch(e => on && setErr(e.message))
+    const go = () => get('/api/strategy/total').then(x => { if (on) { setV(x); setErr(null) } }).catch(e => on && setErr(e.message))
     go()
     const id = setInterval(go, 30000)
     return () => { on = false; clearInterval(id) }
-  }, [mode])
+  }, [])
   if (!v) return <div className="card empty">{err || 'Carico il totale…'}</div>
   const cap = c => (c ? `${fmtUsd(c.current)} USDT` : '—')
   const capNote = c => (c && c.start > 0 ? `${fmtSigned((c.current / c.start - 1) * 100)}% dalla partenza (${fmtUsd(c.start)})` : '')
@@ -64,13 +64,13 @@ function TotalView({ mode }) {
           </tbody>
         </table>
       </div>
-      <div className="note">Risultato netto (commissioni e funding compresi) dei trade chiusi. Costi = commissioni + funding pagato. Capitale = capitale dedicato{mode === 'paper' ? ' o saldo di prova' : ''} di ogni exchange. Per i trade apri la sezione dell'exchange.</div>
+      <div className="note">Risultato netto (commissioni e funding compresi) dei trade chiusi. Costi = commissioni + funding pagato. Capitale = capitale dedicato di ogni exchange. Per i trade apri la sezione dell'exchange.</div>
     </>
   )
 }
 
 // Capitale dedicato: valore attuale, partenza, risultato, limiti di perdita e storico delle modifiche
-function DedicatedCapital({ c, s, set, mode, X = 'Bitunix' }) {
+function DedicatedCapital({ c, s, X = 'Bitunix' }) {
   const pending = !c || c.set !== s.capitalDedicated
   const dt = t => new Date(t).toLocaleString('it-CH', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })
   return (
@@ -89,7 +89,7 @@ function DedicatedCapital({ c, s, set, mode, X = 'Bitunix' }) {
         </div>
       )}
       <div className="note" style={{ marginTop: 4 }}>
-        Dopo ogni trade chiuso il capitale dedicato si aggiorna con il risultato vero{mode === 'live' ? ` (commissioni e funding di ${X} compresi)` : ''}; il giorno dopo si lavora con il nuovo valore.{mode === 'live' ? ` Non si usa mai più del saldo totale su ${X}. Ogni trade ha lo stesso margine (la % scelta di questo capitale), anche con altre posizioni già aperte; se il saldo libero non basta per quel margine il trade si salta.` : ''}
+        Dopo ogni trade chiuso il capitale dedicato si aggiorna con il risultato vero (commissioni e funding di {X} compresi); il giorno dopo si lavora con il nuovo valore. Non si usa mai più del saldo totale su {X}. Ogni trade ha lo stesso margine (la % scelta di questo capitale), anche con altre posizioni già aperte; se il saldo libero non basta per quel margine il trade si salta.
       </div>
       <div className="note" style={{ marginTop: 4 }}>Limiti di perdita: giornaliera {s.maxDayLoss ? `${num(s.maxDayLoss)}%` : 'spenta'} · totale {s.maxTotalLoss ? `${num(s.maxTotalLoss)}%` : 'spenta'} · freno {s.brakePct ? `${num(s.brakePct)}%` : 'spento'} (si cambiano in Regole della strategia).</div>
       {c?.history?.length > 0 && (
@@ -107,8 +107,9 @@ function DedicatedCapital({ c, s, set, mode, X = 'Bitunix' }) {
   )
 }
 
-// Slittamento nel Reale: prezzo del segnale contro prezzo eseguito sull'exchange (negativo = peggio per te), e confronto con la Prova
-function Slippage({ sl, onTrade, X = 'Bitunix' }) {
+// Slittamento nel Reale: per tipo d'entrata e d'uscita (per tarare la Simulazione) e trade per trade, prezzo del segnale contro
+// prezzo eseguito sull'exchange (negativo = peggio per te)
+function Slippage({ sl, byKind, onTrade, X = 'Bitunix' }) {
   const pc = v => (v === null || v === undefined ? '—' : `${fmtSigned(v, 3)}%`)
   return (
     <>
@@ -117,12 +118,33 @@ function Slippage({ sl, onTrade, X = 'Bitunix' }) {
         <div className="tile"><div className="lab">Medio in entrata</div><div className="mono big">{pc(sl.avgIn)}</div><div className="note">per lato, rispetto alla soglia del segnale · negativo = peggio per te</div></div>
         <div className="tile"><div className="lab">Ritardo medio</div><div className="mono big">{sl.avgDelay !== null && sl.avgDelay !== undefined ? `${fmtUsd(sl.avgDelay, 1)} s` : '—'}</div><div className="note">dal segnale all'esecuzione su {X}{sl.nFast ? ` · entrata veloce ${fmtUsd(sl.avgDelayFast, 1)} s (${sl.nFast} trade)` : ''}</div></div>
         <div className="tile"><div className="lab">Medio in uscita</div><div className="mono big">{pc(sl.avgOut)}</div><div className="note">{sl.nOut} uscite, rispetto al livello d'uscita (stop di {X} compresi)</div></div>
-        <div className="tile"><div className="lab">Reale · Prova</div><div className="mono big">{sl.vsPaper ? `${fmtSigned(sl.vsPaper.live, 2)}% · ${fmtSigned(sl.vsPaper.paper, 2)}%` : '—'}</div><div className="note">{sl.vsPaper ? `risultato medio per trade su ${sl.vsPaper.n} segnali uguali` : 'servono trade sugli stessi segnali in Prova'}</div></div>
       </div>
+      {byKind && (
+        <div className="card" style={{ padding: '10px 14px' }}>
+          <div className="row">
+            <span className="lab">Per tipo · per tarare la Simulazione</span>
+            <span className="mono sec">{byKind.at ? `aggiornato il ${new Date(byKind.at).toLocaleString('it-CH', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'non ancora misurato'}</span>
+          </div>
+          <div className="note" style={{ marginTop: 4 }}>
+            Costo medio in % del prezzo letto (positivo = peggio per te), dagli ultimi {byKind.last} trade del Reale {X} di ogni tipo; ricalcolato ogni sera. Con meno di {byKind.minN} trade resta {String(byKind.dflt).replace('.', ',')}%. Stop di {X} e liquidazioni non contano.
+          </div>
+          <div style={{ marginTop: 6 }}>
+            {byKind.list.map(x => (
+              <div key={x.key} className="row" style={{ padding: '3px 0', borderTop: '1px solid var(--border-soft)', flexWrap: 'wrap', gap: 6 }}>
+                <span style={{ fontSize: 13 }}>{x.label}</span>
+                <span className="mono" style={{ fontSize: 13, textAlign: 'right' }}>
+                  {x.pct.toFixed(3).replace('.', ',')}%{x.key === 'freno' && x.step > 0 ? ` + ${x.step.toFixed(3).replace('.', ',')}% per posizione` : ''}
+                  <span className="sec"> · {x.src === 'vivo' ? `misurato su ${x.n}` : `predefinito (${x.n} misurati)`}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       {sl.list.length > 0 && (
         <div className="table-wrap">
           <table className="tbl clickable">
-            <thead><tr><th>Titolo</th><th>Giorno</th><th>Segnale</th><th>Ritardo</th><th>Entrata: segnale → eseguito</th><th>Slitt.</th><th>Uscita: segnale → eseguito</th><th>Slitt.</th><th>Commissioni</th><th>Reale</th><th>Prova</th></tr></thead>
+            <thead><tr><th>Titolo</th><th>Giorno</th><th>Segnale</th><th>Ritardo</th><th>Entrata: segnale → eseguito</th><th>Slitt.</th><th>Uscita: segnale → eseguito</th><th>Slitt.</th><th>Commissioni</th><th>Risultato</th></tr></thead>
             <tbody>{sl.list.map(r => (
               <tr key={r.id} onClick={() => onTrade?.(r.id)}>
                 <td><b>{r.symbol}</b> <span className={`pill ${r.side > 0 ? 'long' : 'short'}`}>{r.side > 0 ? 'L' : 'S'}</span></td>
@@ -135,7 +157,6 @@ function Slippage({ sl, onTrade, X = 'Bitunix' }) {
                 <td className={`mono ${r.outPct < 0 ? 'down' : 'up'}`}>{pc(r.outPct)}</td>
                 <td className="mono">{r.fee !== null && r.fee !== undefined ? fmtUsd(Math.abs(r.fee), 3) : '—'}</td>
                 <td className={r.pnl >= 0 ? 'up' : 'down'}>{fmtSigned(r.pct, 2)}%</td>
-                <td className={r.paper?.pct >= 0 ? 'up' : 'down'}>{r.paper?.pct !== null && r.paper?.pct !== undefined ? `${fmtSigned(r.paper.pct, 2)}%` : '—'}</td>
               </tr>
             ))}</tbody>
           </table>
@@ -145,7 +166,7 @@ function Slippage({ sl, onTrade, X = 'Bitunix' }) {
   )
 }
 
-// Titoli scelti che l'exchange non accetta via API: non si tentano (stessa lista per la sua Prova e il suo Reale)
+// Titoli scelti che l'exchange non accetta via API: non si tentano
 const KIND = { bitunix: 'Bitunix: non operabile via API', bitget: 'Bitget: perpetuo non disponibile', ordini: 'ordine rifiutato nel Reale', stop: 'stop loss non accettato nel Reale' }
 const dmy = t => (t ? new Date(t).toLocaleString('it-CH', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—')
 function Operable({ op, busy, onRecheck, X = 'Bitunix' }) {
@@ -154,7 +175,7 @@ function Operable({ op, busy, onRecheck, X = 'Bitunix' }) {
     <details className="card">
       <summary className="lab" style={{ cursor: 'pointer' }}>Titoli operabili su {X} · {op.uniOk ?? op.ok} su {op.universe ?? op.total} · dei tuoi scelti {op.ok} su {op.total}</summary>
       <div className="note" style={{ marginTop: 8 }}>
-        La lista di {X} parte da tutti i {op.universe ?? op.total} titoli dell'universo, indipendente dagli altri exchange: si usano i titoli scelti che {X} accetta via API (Prova e Reale di {X}, stessa lista). Coppie di {X} rilette ogni giorno: ultimo controllo {dmy(op.pairsAt)}.
+        La lista di {X} parte da tutti i {op.universe ?? op.total} titoli dell'universo, indipendente dagli altri exchange: si usano i titoli scelti che {X} accetta via API. Coppie di {X} rilette ogni giorno: ultimo controllo {dmy(op.pairsAt)}.
         Un titolo rifiutato nel Reale (ordine o stop loss) si ritenta da solo dopo {op.recheckDays} giorni.
       </div>
       {(op.all || op.list).length > 0 && (
@@ -183,7 +204,7 @@ function CodeGate({ onOk }) {
   return (
     <form className="card" onSubmit={go}>
       <div className="lab">Strategia · area privata</div>
-      <p className="body">Qui gira la strategia Apertura USA sul tuo conto, in Prova o in Reale. Inserisci il codice di controllo (la variabile ADMIN_TOKEN su Vercel): resta salvato solo in questo browser.</p>
+      <p className="body">Qui gira la strategia Apertura USA sui tuoi conti, nel Reale, e la sua Simulazione. Inserisci il codice di controllo (la variabile ADMIN_TOKEN su Vercel): resta salvato solo in questo browser.</p>
       <div className="field"><input type="password" value={code} onChange={e => setCode(e.target.value)} placeholder="Codice di controllo" autoComplete="current-password" /></div>
       <button className="btn" style={{ marginTop: 10 }} disabled={busy || !code.trim()}>Entra</button>
       {err && <div className="note" style={{ color: 'var(--short)', marginTop: 8 }}>{err}</div>}
@@ -193,8 +214,8 @@ function CodeGate({ onOk }) {
 
 export default function Strategy() {
   const [params, setParams] = useSearchParams()
-  const mode = ['live', 'sim'].includes(params.get('mode')) ? params.get('mode') : 'paper'
-  // exchange scelto in Prova e Reale (?ex=bitunix|bitget|total), ricordato nel browser
+  const mode = params.get('mode') === 'sim' ? 'sim' : 'live' // Simulazione o Reale (indirizzi vecchi con ?mode=paper: Reale)
+  // exchange scelto nel Reale (?ex=bitunix|bitget|total), ricordato nel browser
   const exQ = params.get('ex')
   const ex = [...EX_LIST, 'total'].includes(exQ) ? exQ : load('strategy:ex', 'bitunix')
   const setEx = e => { save('strategy:ex', e); setParams(p => { const n = new URLSearchParams(p); n.set('ex', e); return n }, { replace: true }) }
@@ -204,22 +225,20 @@ export default function Strategy() {
   const [err, setErr] = useState(null)
   const [msg, setMsg] = useState(null)
   const [busy, setBusy] = useState(false)
-  const [resetBal, setResetBal] = useState('')
-  const [armReset, setArmReset] = useState(false)
   const [armStart, setArmStart] = useState(false)
   const [selDay, setSelDay] = useState(null)
   const [chartId, setChartId] = useState(null) // posizione di cui si mostra il grafico della giornata
   const mins = useMins(EX_LIST.includes(ex) ? ex : 'bitunix') // valore minimo di un ordine sull'exchange della sezione
   const [draftFrom, setDraftFrom] = useState(null) // { name, presetId, settings }: impostazione salvata caricata nella bozza
 
-  const refresh = useCallback(() => mode === 'sim' || ex === 'total' ? Promise.resolve() : get(`/api/strategy?mode=${mode}&ex=${ex}`)
+  const refresh = useCallback(() => mode === 'sim' || ex === 'total' ? Promise.resolve() : get(`/api/strategy?ex=${ex}`)
     .then(v => { setView(v); setErr(null) })
     .catch(e => { if (/codice/i.test(e.message)) { save('adminCode', ''); setAuthed(false) } setErr(e.message) }), [mode, ex])
 
   const hasOpen = !!view?.open?.length
   // trade chiusi oggi (per la sfera)
   const todayClosed = useMemo(() => (view ? view.trades.filter(p => p.day === view.today.date) : []), [view])
-  useEffect(() => { setView(null); setDraft(null); setDraftFrom(null); setArmStart(false); setArmReset(false); setSelDay(null); setChartId(null) }, [mode, ex])
+  useEffect(() => { setView(null); setDraft(null); setDraftFrom(null); setArmStart(false); setSelDay(null); setChartId(null) }, [mode, ex])
   useEffect(() => {
     if (!authed || mode === 'sim' || ex === 'total') return
     refresh()
@@ -232,7 +251,7 @@ export default function Strategy() {
   const set = (k, v) => setDraft(d => ({ ...(d || view.settings), [k]: v }))
   // capitale dedicato: la cifra nuova (non ancora salvata) diventa la partenza; altrimenti il valore attuale
   const dedNow = s?.capitalMode === 'dedicated' ? (view?.capital && view.capital.set === s.capitalDedicated ? view.capital.current : s.capitalDedicated || 0) : undefined
-  const sizeBase = view ? view.platform.balance ?? 0 : 0 // nel Reale = saldo totale dell'exchange (equity), come il server
+  const sizeBase = view ? view.platform.balance ?? 0 : 0 // saldo totale dell'exchange (equity), come il server
   const sz = useMemo(() => (s && view ? sizing(s, sizeBase, dedNow) : null), [s, view, sizeBase, dedNow])
 
   const act = async (fn, ok) => {
@@ -246,13 +265,13 @@ export default function Strategy() {
     const edited = !baseSettings || JSON.stringify(normalizeSettings(draft)) !== JSON.stringify(normalizeSettings(baseSettings))
     const presetId = draftFrom ? draftFrom.presetId : view.active?.presetId ?? null
     const name = edited && baseName !== 'personalizzata' ? `${baseName} (modificata)` : baseName
-    const v = await post('/api/strategy/settings', { mode, ex, settings: draft, name, presetId, edited })
+    const v = await post('/api/strategy/settings', { ex, settings: draft, name, presetId, edited })
     setDraft(null); setDraftFrom(null); return v
-  }, mode === 'live' ? 'Impostazioni del Reale salvate.' : 'Impostazioni salvate.')
+  }, 'Impostazioni del Reale salvate.')
   const toggleEnabled = () => {
-    if (!view.enabled && mode === 'live' && !armStart) { setArmStart(true); return }
+    if (!view.enabled && !armStart) { setArmStart(true); return }
     setArmStart(false)
-    act(() => post('/api/strategy/settings', { mode, ex, enabled: !view.enabled }), view.enabled ? 'Strategia fermata.' : 'Strategia avviata.')
+    act(() => post('/api/strategy/settings', { ex, enabled: !view.enabled }), view.enabled ? 'Strategia fermata.' : 'Strategia avviata.')
   }
 
   if (!authed) return <CodeGate onOk={() => setAuthed(true)} />
@@ -270,7 +289,7 @@ export default function Strategy() {
     </>
   )
   if (mode === 'sim') return <>{tabs}<Suspense fallback={<div className="card note">Carico la Simulazione…</div>}><Simulation onAuthError={() => { save('adminCode', ''); setAuthed(false) }} /></Suspense></>
-  if (ex === 'total') return <>{tabs}<TotalView mode={mode} /></>
+  if (ex === 'total') return <>{tabs}<TotalView /></>
   if (!view) return <>{tabs}<div className="card empty">{err || 'Carico la strategia…'}</div></>
   if (view.missing) return <>{tabs}<div className="card warn">{view.why}</div></>
   const X = view.exchange?.name || 'Bitunix'
@@ -294,59 +313,17 @@ export default function Strategy() {
 
       {/* Sfera di oggi: posizioni aperte che galleggiano, trade chiusi depositati sul fondo */}
       {(view.open.length > 0 || todayClosed.length > 0) && (
-        <LiveSphere open={view.open} closed={todayClosed} capital={sz?.capital} mode={mode} onBubble={setChartId} />
-      )}
-
-      {/* Prova diversa dal Reale: il confronto tra le due non è sugli stessi segnali */}
-      {mode === 'paper' && view.vsLive?.diff?.length > 0 && (
-        <div className="card" style={{ padding: '10px 14px', borderColor: 'var(--warn)' }}>
-          <div className="lab" style={{ color: 'var(--warn)' }}>La Prova ha regole diverse dal Reale {X}</div>
-          <div className="note" style={{ marginTop: 4 }}>
-            {view.vsLive.diff.map(d => d.key === 'symbols' ? `titoli: ${d.paper} in Prova, ${d.live} nel Reale (${d.onlyPaper} solo in Prova, ${d.onlyLive} solo nel Reale)` : `${d.key}: ${JSON.stringify(d.paper)} in Prova, ${JSON.stringify(d.live)} nel Reale`).join(' · ')}
-          </div>
-          <button className="btn ghost small" style={{ marginTop: 8 }} disabled={busy} onClick={() => {
-            const ls = view.vsLive.liveSettings, cur = view.settings
-            const ns = normalizeSettings({ ...ls, capitalMode: cur.capitalMode, capitalFixed: cur.capitalFixed, capitalPct: cur.capitalPct, capitalDedicated: cur.capitalDedicated })
-            setDraft(ns)
-            setDraftFrom({ name: `come il Reale (${ls.symbols.length} titoli)`, presetId: null, settings: ns })
-            setMsg('Regole del Reale caricate in Prova (il capitale resta quello della Prova): premi Salva per applicarle.')
-          }}>Usa le regole del Reale</button>
-        </div>
-      )}
-
-      {/* Prova: prezzi con lo slittamento misurato nel Reale (docs/be-e-prova-realistica.md) */}
-      {mode === 'paper' && view.pslip && (
-        <div className="card" style={{ padding: '10px 14px' }}>
-          <div className="row">
-            <span className="lab">Prezzi della Prova come nel Reale</span>
-            <span className="mono sec">{view.pslip.at ? `aggiornati il ${new Date(view.pslip.at).toLocaleString('it-CH', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'non ancora misurati'}</span>
-          </div>
-          <div className="note" style={{ marginTop: 4 }}>
-            Entrata: prezzo letto + slittamento. Uscite decise dall'app: prezzo letto in quel controllo − slittamento. Stop su {X}: al livello, come prima.
-            Valori dagli ultimi {view.pslip.last} trade del Reale {X} di ogni tipo; con meno di {view.pslip.minN} trade {String(view.pslip.dflt).replace('.', ',')}%.
-          </div>
-          <div style={{ marginTop: 6 }}>
-            {view.pslip.list.map(x => (
-              <div key={x.key} className="row" style={{ padding: '3px 0', borderTop: '1px solid var(--border-soft)', flexWrap: 'wrap', gap: 6 }}>
-                <span style={{ fontSize: 13 }}>{x.label}</span>
-                <span className="mono" style={{ fontSize: 13, textAlign: 'right' }}>
-                  {x.pct.toFixed(3).replace('.', ',')}%{x.key === 'freno' && x.step > 0 ? ` + ${x.step.toFixed(3).replace('.', ',')}% per posizione` : ''}
-                  <span className="sec"> · {x.src === 'vivo' ? `misurato su ${x.n}` : `predefinito (${x.n} misurati)`}</span>
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
+        <LiveSphere open={view.open} closed={todayClosed} capital={sz?.capital} onBubble={setChartId} />
       )}
 
       {/* Configurazione attiva in questa scheda */}
       <div className="card" style={{ padding: '10px 14px' }}>
         <div className="row">
-          <span className="lab">Configurazione attiva {mode === 'live' ? 'nel Reale' : 'in Prova'} {X}</span>
+          <span className="lab">Configurazione attiva nel Reale {X}</span>
           <span className="mono sec">{view.active?.at ? `modificata il ${new Date(view.active.at).toLocaleString('it-CH', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}</span>
         </div>
         <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>{view.active?.name || 'default dell\'app'}</div>
-        {dirty && <div className="note" style={{ color: 'var(--warn)' }}>Hai modifiche non salvate{draftFrom ? ` (caricata "${draftFrom.name}")` : ''}: {mode === 'live' ? 'il Reale' : 'la Prova'} continua con la configurazione attiva finché non premi Salva.</div>}
+        {dirty && <div className="note" style={{ color: 'var(--warn)' }}>Hai modifiche non salvate{draftFrom ? ` (caricata "${draftFrom.name}")` : ''}: il Reale continua con la configurazione attiva finché non premi Salva.</div>}
       </div>
 
       {/* Stato */}
@@ -354,18 +331,16 @@ export default function Strategy() {
         <div className="row">
           <div>
             <div className="lab">Apertura USA · entrata in tempo reale</div>
-            <div style={{ fontSize: 18, fontWeight: 800, marginTop: 4 }}>{mode === 'paper' ? 'Prova' : 'Reale'} {X} · {view.enabled ? 'attiva' : 'ferma'}</div>
+            <div style={{ fontSize: 18, fontWeight: 800, marginTop: 4 }}>Reale {X} · {view.enabled ? 'attiva' : 'ferma'}</div>
           </div>
           <span className={`pill ${view.enabled ? 'long' : 'closed'}`}>{view.enabled ? 'ON' : 'OFF'}</span>
         </div>
         <p className="body">
-          {mode === 'paper'
-            ? `Tutto uguale al Reale ${X}, ma con capitale fittizio: prezzi e candele di ${X}, entrate e uscite decise dall'app al prezzo letto con lo slittamento misurato nel Reale ${X} (valori qui sopra), stop su ${X} al livello, commissione ${num(s.fee)}% per lato.`
-            : `Apre e chiude ordini veri sul tuo conto futures ${X}, a mercato, con margine isolato${view.exchange?.id === 'bitget' ? ', modalità one-way' : ''} e uno stop loss di sicurezza già impostato su ${X}.`}
+          {`Apre e chiude ordini veri sul tuo conto futures ${X}, a mercato, con margine isolato${view.exchange?.id === 'bitget' ? ', modalità one-way' : ''} e uno stop loss di sicurezza già impostato su ${X}.`}
           {' '}Entrate nei primi 30 minuti dopo l'apertura USA ({t.tradingDay ? `oggi alle ${openLocal}` : 'oggi la borsa è chiusa'}), chiusura di tutto prima della fine della seduta.
         </p>
-        {mode === 'live' && !st.keys && <div className="warn">Mancano le chiavi API di {X}: aggiungi {KEYS_HINT[view.exchange?.id] || 'le chiavi'} su Vercel (solo permesso di trading, mai prelievi).</div>}
-        {mode === 'live' && st.keys && !st.liveTrading && <div className="warn">Gli ordini veri sono bloccati dall'interruttore generale: quando hai finito i test in Prova imposta LIVE_TRADING=on su Vercel.</div>}
+        {!st.keys && <div className="warn">Mancano le chiavi API di {X}: aggiungi {KEYS_HINT[view.exchange?.id] || 'le chiavi'} su Vercel (solo permesso di trading, mai prelievi).</div>}
+        {st.keys && !st.liveTrading && <div className="warn">Gli ordini veri sono bloccati dall'interruttore generale: per partire imposta LIVE_TRADING=on su Vercel.</div>}
         {view.capital?.halted && <div className="warn">Strategia fermata per la perdita massima totale: {view.capital.halted.why}. Riavviandola il limite riparte dal capitale attuale.</div>}
         {(view.capital?.dayStop || t.dayStop) && <div className="warn">Oggi niente nuovi trade: perdita massima giornaliera superata. Si riparte domani.</div>}
         {t.brake && <div className="warn">Freno di mercato scattato oggi alle {new Date(t.brake.at).toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit' })}: perdita del giorno {fmtSigned(t.brake.loss)} USDT{t.brake.pct !== null ? ` (${fmtSigned(t.brake.pct)}%)` : ''}, posizioni chiuse e niente nuovi trade fino a domani.</div>}
@@ -380,21 +355,20 @@ export default function Strategy() {
             {view.settings.idxMode !== 'off' && t.mindex?.idx !== null && t.mindex?.idx !== undefined && t.mindex.idx < view.settings.idxMin && <div className="note" style={{ color: 'var(--warn)' }}>{view.settings.idxMode === 'min' ? 'sotto la soglia: oggi niente trade' : `sotto la soglia: massimo ${view.settings.idxPos} posizioni`}</div>}
           </div>
         </div>
-        <button className={`btn ${view.enabled ? 'ghost' : ''}`} style={{ marginTop: 10 }} disabled={busy || (mode === 'live' && !view.enabled && !st.liveAllowed)} onClick={toggleEnabled}>
+        <button className={`btn ${view.enabled ? 'ghost' : ''}`} style={{ marginTop: 10 }} disabled={busy || (!view.enabled && !st.liveAllowed)} onClick={toggleEnabled}>
           {view.enabled ? 'Ferma la strategia' : armStart ? 'Confermi? Userà soldi veri' : 'Avvia la strategia'}
         </button>
-        {mode === 'live' && !view.enabled && !st.liveAllowed && <div className="note" style={{ marginTop: 6 }}>Si può avviare quando chiavi API e interruttore generale sono a posto.</div>}
+        {!view.enabled && !st.liveAllowed && <div className="note" style={{ marginTop: 6 }}>Si può avviare quando chiavi API e interruttore generale sono a posto.</div>}
       </div>
 
       {/* Capitale */}
       <div className="lab section-title">Capitale</div>
       <div className="card">
         <div className="kv" style={{ borderTop: 0 }}>
-          <span>{mode === 'paper' ? 'Saldo di prova' : `Saldo futures su ${X}`}</span>
+          <span>Saldo futures su {X}</span>
           <span className="mono">{view.platform.balance !== null ? `${fmtUsd(view.platform.balance)} USDT` : '—'}</span>
         </div>
-        {mode === 'paper' && <div className="kv"><span className="sec">Partenza</span><span className="mono sec">{fmtUsd(view.platform.start)} USDT · {fmtSigned((view.platform.balance / view.platform.start - 1) * 100)}%</span></div>}
-        {mode === 'live' && view.platform.available !== undefined && <div className="kv"><span className="sec">Disponibili · in posizione</span><span className="mono sec">{fmtUsd(view.platform.available)} · {fmtUsd(view.platform.margin)} USDT</span></div>}
+        {view.platform.available !== undefined && <div className="kv"><span className="sec">Disponibili · in posizione</span><span className="mono sec">{fmtUsd(view.platform.available)} · {fmtUsd(view.platform.margin)} USDT</span></div>}
         {view.platform.error && <div className="note" style={{ color: 'var(--short)' }}>{view.platform.error}</div>}
 
         <div className="grid2" style={{ marginTop: 12, alignItems: 'start' }}>
@@ -412,7 +386,7 @@ export default function Strategy() {
               <span>{s.capitalMode === 'percent' ? '%' : 'USDT'}</span>
             </div>
             {s.capitalMode === 'dedicated'
-              ? <span className="note">cifra di partenza · ora si usano <b className="mono" style={{ color: 'var(--text)' }}>{fmtUsd(sz.capital)} USDT</b>{dedNow > sz.capital ? (mode === 'live' ? ` (limitato al saldo totale su ${X})` : ' (limitato al saldo)') : ''}. Cambiandola si riparte da questa cifra.</span>
+              ? <span className="note">cifra di partenza · ora si usano <b className="mono" style={{ color: 'var(--text)' }}>{fmtUsd(sz.capital)} USDT</b>{dedNow > sz.capital ? ` (limitato al saldo totale su ${X})` : ''}. Cambiandola si riparte da questa cifra.</span>
               : <span className="note">= <b className="mono" style={{ color: 'var(--text)' }}>{fmtUsd(sz.capital)} USDT</b>{s.capitalMode === 'fixed' && view.platform.balance !== null && s.capitalFixed > view.platform.balance ? ' (limitato al saldo)' : ''}</span>}
           </div>
           <MarginField s={s} set={set} sz={sz} />
@@ -421,30 +395,17 @@ export default function Strategy() {
           <PositionsField s={s} set={set} />
         </div>
         <ExposureInfo s={s} sz={sz} mins={mins} X={X} />
-        {s.capitalMode === 'dedicated' && <DedicatedCapital c={view.capital} s={s} set={set} mode={mode} X={X} />}
-        {mode === 'paper' && (
-          <div style={{ marginTop: 12, borderTop: '1px solid var(--border-soft)', paddingTop: 10 }}>
-            <div className="lab">Riparti da capo</div>
-            <div className="row" style={{ marginTop: 6 }}>
-              <div className="input-suffix" style={{ flex: 1 }}><input type="number" min="1" placeholder={String(view.platform.start)} value={resetBal} onChange={e => setResetBal(e.target.value)} /><span>USDT</span></div>
-              <button className="btn ghost" style={{ width: 'auto' }} disabled={busy}
-                onClick={() => { if (!armReset) { setArmReset(true); return } setArmReset(false); act(() => post('/api/strategy/reset', { ex, balance: +(resetBal || view.platform.start) }), 'Prova azzerata.') }}>
-                {armReset ? 'Confermi?' : 'Azzera'}
-              </button>
-            </div>
-            <div className="note">Cancella lo storico della Prova {X} e riparte con il saldo scelto (gli altri exchange non cambiano).</div>
-          </div>
-        )}
+        {s.capitalMode === 'dedicated' && <DedicatedCapital c={view.capital} s={s} X={X} />}
       </div>
 
-      <Operable op={view.operable} busy={busy} X={X} onRecheck={() => act(() => post('/api/strategy/operable/recheck', { mode, ex }), 'Lista ricontrollata.')} />
+      <Operable op={view.operable} busy={busy} X={X} onRecheck={() => act(() => post('/api/strategy/operable/recheck', { ex }), 'Lista ricontrollata.')} />
 
       {/* Regole */}
-      <RulesCard s={s} set={set} showFee={mode === 'paper'} X={X} off={view.operable?.all ? Object.fromEntries(view.operable.all.map(x => [x.symbol, x.why])) : null} />
+      <RulesCard s={s} set={set} showFee={false} X={X} off={view.operable?.all ? Object.fromEntries(view.operable.all.map(x => [x.symbol, x.why])) : null} />
       <PresetsCard current={normalizeSettings(s)} onLoad={(st, name, id) => {
         const ns = normalizeSettings(st)
         setDraft(ns); setDraftFrom(name && name !== 'default' ? { name, presetId: id ?? null, settings: ns } : { name: 'default dell\'app', presetId: null, settings: ns })
-        setMsg(mode === 'live' ? 'Caricata nella pagina: il Reale non cambia finché non premi Salva.' : 'Impostazioni caricate: premi Salva per applicarle.')
+        setMsg('Caricata nella pagina: il Reale non cambia finché non premi Salva.')
       }} />
 
       {dirty && (
@@ -481,11 +442,11 @@ export default function Strategy() {
               </div>
               {p.level && <div className="note">livello più vicino: {p.level.t} {fmtPrice(p.level.p)}{p.note ? ` · ${p.note}` : ''}</div>}
               {p.liq_price > 0 && <div className="note">liquidazione a <span className="mono">{fmtPrice(p.liq_price)}</span> (margine isolato)</div>}
-              <button className="btn ghost small" disabled={busy} onClick={e => { e.stopPropagation(); act(() => post('/api/strategy/close', { mode, ex, id: p.id }), `${p.symbol} chiuso.`) }}>Chiudi ora</button>
+              <button className="btn ghost small" disabled={busy} onClick={e => { e.stopPropagation(); act(() => post('/api/strategy/close', { ex, id: p.id }), `${p.symbol} chiuso.`) }}>Chiudi ora</button>
             </div>
           )
         })}
-        {view.open.length > 1 && <button className="btn ghost" style={{ marginTop: 8 }} disabled={busy} onClick={() => act(() => post('/api/strategy/close', { mode, ex }), 'Posizioni chiuse.')}>Chiudi tutto</button>}
+        {view.open.length > 1 && <button className="btn ghost" style={{ marginTop: 8 }} disabled={busy} onClick={() => act(() => post('/api/strategy/close', { ex }), 'Posizioni chiuse.')}>Chiudi tutto</button>}
       </div>
 
       {/* Giorno per giorno */}
@@ -516,7 +477,7 @@ export default function Strategy() {
         </>
       ) : <div className="card note">Ancora nessuna operazione chiusa. Il riepilogo compare dopo il primo giorno.</div>}
 
-      {mode === 'live' && view.slippage && <Slippage sl={view.slippage} onTrade={setChartId} X={X} />}
+      {view.slippage && <Slippage sl={view.slippage} byKind={view.slipByKind} onTrade={setChartId} X={X} />}
 
       {/* Operazioni */}
       <div className="lab section-title row" id="closed-trades">
@@ -546,7 +507,7 @@ export default function Strategy() {
         </div>
       ) : <div className="card note">Nessuna operazione chiusa.</div>}
       {shownTrades.length > 0 && <div className="note">Tocca un'operazione (o una posizione aperta) per il grafico della sua giornata.</div>}
-      {chartId && <Suspense fallback={null}><PositionChart id={chartId} mode={mode} onClose={() => setChartId(null)} /></Suspense>}
+      {chartId && <Suspense fallback={null}><PositionChart id={chartId} onClose={() => setChartId(null)} /></Suspense>}
 
       {skips.length > 0 && (
         <details className="card" style={{ marginTop: 12 }}>

@@ -1,5 +1,5 @@
 // Sfera animata dei risultati: posizioni aperte come bolle che galleggiano, trade chiusi che cadono e si depositano
-// sul fondo in due strati (verde guadagni, rosso perdite). LiveSphere per Prova e Reale, SimSphere per la Simulazione.
+// sul fondo in due strati (verde guadagni, rosso perdite). LiveSphere per il Reale, SimSphere per la Simulazione.
 // Disegno su canvas 2D con requestAnimationFrame: si ferma da solo quando la sfera non è visibile o la scheda è nascosta.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fmtSigned, fmtUsd } from '../lib/api.js'
@@ -409,7 +409,7 @@ function useSphere(kind) {
   return { canvasRef, boxRef, sc: scRef.current }
 }
 
-// ---------- Prova e Reale ----------
+// ---------- Reale ----------
 function syncLive(sc, open, closed) {
   const first = !sc.synced
   sc.synced = true
@@ -444,15 +444,15 @@ function syncLive(sc, open, closed) {
   sc.moodT = absAll > 0 ? clamp(sc.totalT / absAll * 1.6, -1, 1) : 0
 }
 
-export function LiveSphere({ open, closed, capital, mode, onBubble }) {
+export function LiveSphere({ open, closed, capital, onBubble }) {
   const { canvasRef, boxRef, sc } = useSphere('live')
   useEffect(() => {
-    sc.label = mode === 'live' ? 'Reale · oggi' : 'Prova · oggi'
+    sc.label = 'Reale · oggi'
     sc.scale = capital > 0 ? capital * 0.04 : 0 // il deposito si riempie del tutto con il 4% del capitale tra guadagni e perdite
     syncLive(sc, open, closed)
     const tot = open.reduce((a, p) => a + (p.upnl || 0), 0) + closed.reduce((a, p) => a + (p.pnl || 0), 0)
     sc.sub = capital > 0 ? `${fmtSigned(tot / capital * 100)}% del capitale`.replace('-', '−') : 'USDT'
-  }, [sc, open, closed, capital, mode])
+  }, [sc, open, closed, capital])
 
   const st = useMemo(() => {
     const w = closed.filter(p => p.pnl > 0), l = closed.filter(p => !(p.pnl > 0))

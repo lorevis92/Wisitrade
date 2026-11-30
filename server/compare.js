@@ -1,4 +1,4 @@
-// Confronto serale: Reale, Prova e Simulazione dello stesso giorno, trade per trade, per ogni exchange: salvato in wt_meta
+// Confronto serale: Reale e Simulazione dello stesso giorno, trade per trade, per ogni exchange: salvato in wt_meta
 // `cmp:<giorno>` (Bitunix) o `cmp:<exchange>:<giorno>`. La Simulazione del giorno usa l'archivio e i limiti dello stesso
 // exchange (server/archive.js per exchange).
 // Gira nel controllo ogni minuto fuori orario (dopo le 16:35 di New York, quando l'archivio ha le candele del giorno),
@@ -16,14 +16,14 @@ import { getIndexRaw, indexOf } from './mindex.js'
 import { operable, keepOperable } from './operable.js'
 import { ASSET_MAP } from '../shared/assets.js'
 import { adapter } from './exchanges/index.js'
-import { EX_LIST, DEFAULT_EX, acctKey, kindOf, isLive, exSuffix, prepDay } from '../shared/venues.js'
+import { EX_LIST, DEFAULT_EX, liveKey, kindOf, exSuffix, prepDay } from '../shared/venues.js'
 import { brakeKey, skipKey, closecostKey } from './strategy.js'
 import { REC_V, prepSnap, exitRec, histSnap, dayEvents } from './record.js'
-import { updateLiveSlip, pslipKey } from './pslip.js'
+import { updateLiveSlip, slipKey } from './slippage.js'
 
 export const CMP_V = 1
 export const FIRST_DAY = '2026-11-09' // primo giorno del Reale
-const modesOf = ex => [acctKey('live', ex), acctKey('paper', ex)]
+const modesOf = ex => [liveKey(ex)] // conto del Reale dell'exchange
 export const cmpKey = (ex, day) => `cmp${exSuffix(ex)}:${day}`
 const num = x => (Number.isFinite(x) ? +(+x).toPrecision(8) : null)
 const avg = a => (a.length ? num(a.reduce((x, y) => x + y, 0) / a.length) : null)
@@ -53,10 +53,10 @@ async function eveningVenue(ex, info, { t0, budgetMs, day: forced, write }) {
     const done = new Set(have.filter(r => r.v === CMP_V).map(r => r.key.slice(-10)))
     todo = cand.filter(d => !done.has(d))
   }
-  // slittamento misurato nel Reale per la Prova dello stesso exchange (wt_meta liveslip, liveslip:<exchange>): dopo ogni
-  // giorno confrontato, e almeno una volta al giorno
+  // slittamento vero del Reale per tipo d'entrata e d'uscita (server/slippage.js, wt_meta liveslip, liveslip:<exchange>):
+  // dopo ogni giorno confrontato, e almeno una volta al giorno
   if (!todo.length) {
-    const ls = await getMeta(pslipKey(ex))
+    const ls = await getMeta(slipKey(ex))
     if (write && (!ls?.at || Date.now() - ls.at > 20 * 3600000)) return { done: true, liveslip: (await updateLiveSlip(Date.now(), ex)).values }
     return { done: true }
   }
@@ -90,7 +90,7 @@ export async function compareDay(day, { t0 = Date.now(), budgetMs = 30000, write
     let s, from
     if (snap?.settings) { s = snap.settings; from = 'giorno' } else { const s0 = settingsFor(mode, accounts[mode]?.settings); s = { ...s0, symbols: keepOperable(s0.symbols, op) }; from = 'attuali' }
     // il Reale non apre mai con lo stop oltre la liquidazione e paga la commissione vera (come closePos)
-    if (isLive(mode)) s = { ...s, liqGuard: true, fee: adapter(ex).takerFee }
+    s = { ...s, liqGuard: true, fee: adapter(ex).takerFee }
     setup[mode] = { s, from, mine, snap }
   }
   const modes = Object.keys(setup)
@@ -117,7 +117,7 @@ export async function compareDay(day, { t0 = Date.now(), budgetMs = 30000, write
   }
 
   // 3. Reale: esecuzioni vere dallo storico dell'exchange (solo lettura; se il tempo non basta si continua al giro dopo)
-  const bxDone = await exchangeFills(adapter(ex), positions.filter(p => isLive(p.mode) && p.status === 'closed'), { t0, budgetMs: budgetMs * 0.6, write })
+  const bxDone = await exchangeFills(adapter(ex), positions.filter(p => p.status === 'closed'), { t0, budgetMs: budgetMs * 0.6, write })
   if (bxDone.left) return { day, rebuilt, bitunix: bxDone, more: true }
 
   // 4. Simulazione del giorno per ogni modalità, con le sue impostazioni e il suo capitale di inizio giornata
@@ -125,19 +125,17 @@ export async function compareDay(day, { t0 = Date.now(), budgetMs = 30000, write
   const raw = await getIndexRaw()
   const mindex = {}
   for (const d of Object.keys(days)) { const x = indexOf(raw, d); if (x) mindex[d] = x }
-  // risultati per tipo ('live' e 'paper'), come per Bitunix: la pagina li legge allo stesso modo per ogni exchange
+  // risultati sotto 'live' per ogni exchange (stessa forma dei giorni già salvati)
   const out = { v: CMP_V, day, ex, at: Date.now(), modes: {}, rebuilt, bitunix: bxDone }
   for (const mode of modes) {
     const { s, from, mine, snap } = setup[mode]
-    const cap = capitalFor(mode, s, snap, mine, accounts[mode])
+    const cap = capitalFor(mode, s, snap, mine)
     const r = runSimulation(days, s, { from: day, to: day, capital: cap.capital, limits, mindex, analysis: false, story: true })
     out.modes[kindOf(mode)] = modeCompare({ mode, s, from, cap, r, mine, ev: events[mode] || {}, skips: skips?.[mode] || {} })
   }
   // Reale: posizioni aperte e chiuse subito (stop non accettato, margine non isolato): costo vero, fuori dai trade
   if (closecost?.length) out.immediate = closecost
-  // 5. Reale e Prova a confronto sugli stessi titoli
-  if (out.modes.live && out.modes.paper) out.livePaper = livePaper(positions, MODES)
-  // 6. primo prezzo oltre la soglia: dal controllo veloce (al secondo) o, per i giorni prima, dalle candele (al minuto)
+  // 5. primo prezzo oltre la soglia: dal controllo veloce (al secondo) o, per i giorni prima, dalle candele (al minuto)
   const mine = f => Object.fromEntries(Object.entries(f || {}).filter(([m]) => MODES.includes(m)).map(([m, v]) => [kindOf(m), v]))
   out.firsts = firstsFast ? { src: 'veloce', ...compactFirsts(mine(firstsFast)) } : { src: 'candele', ...mine(firstsFromBars(setup, todayBars, opensFast, day)) }
   out.ms = Date.now() - t0
@@ -150,7 +148,7 @@ async function save(ex, day, value, write) {
 }
 
 // ---------- Capitale di partenza della Simulazione ----------
-function capitalFor(mode, s, snap, mine, acc) {
+function capitalFor(mode, s, snap, mine) {
   const first = mine.slice().sort((a, b) => a.opened_at - b.opened_at)[0]
   // capitale usato dal primo trade (quello vero, anche se limitato dal saldo); con "% saldo" si risale al saldo
   if (first?.capital > 0) {
@@ -159,7 +157,7 @@ function capitalFor(mode, s, snap, mine, acc) {
   }
   if (snap?.capital > 0) return { capital: snap.capital, from: 'giorno' }
   if (snap?.balance > 0) return { capital: snap.balance, from: 'giorno' }
-  return { capital: !isLive(mode) ? acc?.balance || 300 : s.capitalDedicated || 300, from: 'attuale' }
+  return { capital: s.capitalDedicated || 300, from: 'attuale' }
 }
 
 // ---------- Confronto di una modalità ----------
@@ -237,19 +235,6 @@ function whyReal(e, k) {
   return last ? `vivo: ${last.why || last.kind}` : 'vivo: nessun segnale'
 }
 
-function livePaper(positions, [liveKey, paperKey] = ['live', 'paper']) {
-  const live = positions.filter(p => p.mode === liveKey && p.status === 'closed'), paper = positions.filter(p => p.mode === paperKey && p.status === 'closed')
-  const syms = [...new Set([...live, ...paper].map(p => p.symbol))]
-  return syms.map(sym => {
-    const a = live.find(p => p.symbol === sym), b = paper.find(p => p.symbol === sym)
-    const A = a ? realOf(a) : null, B = b ? realOf(b) : null
-    return {
-      symbol: sym, live: A, paper: B,
-      d: A && B ? { sameSide: a.side === b.side, entryPct: num(a.side * (b.entry - a.entry) / b.entry * 100), exitPct: num(a.side * (a.exit - b.exit) / b.exit * 100), resPct: A.pct !== null && B.pct !== null ? num(A.pct - B.pct) : null, sameReason: a.reason === b.reason } : null,
-    }
-  })
-}
-
 // ---------- Primo prezzo oltre la soglia ----------
 function compactFirsts(f) {
   const out = {}
@@ -287,8 +272,8 @@ export function rebuildRec(p, { s, prep, bars, dayPos, brake, mindex }) {
     if (b.l < mx.lo) { mx.lo = b.l; mx.loAt = b.t }
   }
   const exits = []
-  if (p.half_done) exits.push(exitRec(p, { kind: 'metà', reason: 'metà subito', level: isLive(p.mode) ? null : p.half_px, fillPx: p.half_px, qty: p.half_qty }))
-  exits.push({ ...exitRec(p, { reason: p.reason, level: slip.sigOut ?? p.exit, fillPx: slip.fillOut ?? (isLive(p.mode) ? null : p.exit), byExchange: !!slip.byExchange, qty: p.qty - (p.half_done && p.half_qty > 0 ? p.half_qty : 0) }), closedAt: p.closed_at })
+  if (p.half_done) exits.push(exitRec(p, { kind: 'metà', reason: 'metà subito', level: null, fillPx: p.half_px, qty: p.half_qty }))
+  exits.push({ ...exitRec(p, { reason: p.reason, level: slip.sigOut ?? p.exit, fillPx: slip.fillOut ?? null, byExchange: !!slip.byExchange, qty: p.qty - (p.half_done && p.half_qty > 0 ? p.half_qty : 0) }), closedAt: p.closed_at })
   const brakeAt = brake?.[p.mode]?.at ?? null
   return {
     v: REC_V, backfill: true,

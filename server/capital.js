@@ -1,4 +1,4 @@
-// Capitale dedicato (Prova e Reale) e limiti di perdita. Stato in wt_meta `capital:<mode>`:
+// Capitale dedicato del Reale e limiti di perdita. Stato in wt_meta `capital:<mode>`:
 // { set: cifra impostata, start: punto di partenza, startAt, current: capitale dedicato attuale, lossRef: riferimento
 //   per la perdita massima totale (= partenza, o il capitale al riavvio dopo uno stop), halted: { at, why } | null,
 //   dayStop: { day, at } | null, trades, history: [{ at, type: 'set' | 'restart', from, to }] }

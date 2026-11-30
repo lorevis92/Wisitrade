@@ -71,13 +71,13 @@ function fakeBitget({ prices = {}, posMode = 'hedge_mode', available = 100 } = {
 const PAIR = { symbol: 'AAPLUSDT', basePrecision: 2, quotePrecision: 2, tick: 0.01, step: 0.01, minQty: 0.01, minNotional: 5, maxLeverage: 20, api: true }
 
 // ---------- Chiavi dei conti ----------
-await test('chiavi dei conti: Bitunix come prima (paper, live), Bitget con il suo nome', async () => {
-  assert.equal(acctKey('paper', 'bitunix'), 'paper'); assert.equal(acctKey('live', 'bitget'), 'live:bitget')
-  assert.equal(kindOf('live:bitget'), 'live'); assert.equal(exOf('live:bitget'), 'bitget'); assert.equal(exOf('paper'), 'bitunix')
-  assert.ok(isLive('live:bitget') && !isLive('paper:bitget'))
+await test('chiavi dei conti: Bitunix come prima (live), Bitget con il suo nome', async () => {
+  assert.equal(acctKey('live', 'bitunix'), 'live'); assert.equal(acctKey('live', 'bitget'), 'live:bitget')
+  assert.equal(kindOf('live:bitget'), 'live'); assert.equal(exOf('live:bitget'), 'bitget'); assert.equal(exOf('live'), 'bitunix')
+  assert.ok(isLive('live:bitget') && isLive('live'))
   assert.equal(prepDay('bitunix', DAY), DAY); assert.equal(prepDay('bitget', DAY), `${DAY}@bitget`)
   assert.equal(exSuffix('bitunix'), ''); assert.equal(acctName('live:bitget'), 'Reale Bitget')
-  assert.deepEqual(ACCOUNT_KEYS, ['paper', 'live', 'paper:bitget', 'live:bitget'])
+  assert.deepEqual(ACCOUNT_KEYS, ['live', 'live:bitget'])
   const { settingsFor } = await import('../shared/opening.js')
   assert.equal(settingsFor('live:bitget', {}).capitalMode, 'dedicated') // il Reale di ogni exchange parte con il capitale dedicato
 })
@@ -149,7 +149,7 @@ await test('controllo veloce: ogni conto usa prezzi, aperture e preparazione del
     getLock: async () => null, setLock: async () => {},
     getOpens: async (d, ex) => saved[ex] || null, saveOpens: async (d, o, ex) => { saved[ex] = { ...o } },
     prices: async exs => { assert.deepEqual(exs, ['bitunix', 'bitget']); return prices() },
-    loadState: async () => ({ accounts: {}, active: [{ mode: 'paper', s: S, balance: 300 }, { mode: 'paper:bitget', s: S, balance: 300 }], dayPos, skips: { paper: {}, 'paper:bitget': {} }, preps: { bitunix: { AAPL: prep }, bitget: { AAPL: prep } }, braked: {}, mindex: null }),
+    loadState: async () => ({ accounts: {}, active: [{ mode: 'live', s: S }, { mode: 'live:bitget', s: S }], dayPos, skips: { live: {}, 'live:bitget': {} }, preps: { bitunix: { AAPL: prep }, bitget: { AAPL: prep } }, braked: {}, mindex: null }),
     entryEnv: async (ctx, ex) => { const env = { ex, ctxEx: ctx.ex, skips: {}, skip: () => {}, save: async () => {} }; return env },
     accountGate: async (env, ctx, acc) => ({ s: acc.s, mode: acc.mode, taken: dayPos.filter(p => p.mode === acc.mode), rule: { maxPos: 5 } }),
     openSignal: async (env, ctx, gate, dp, x) => {
@@ -163,7 +163,7 @@ await test('controllo veloce: ogni conto usa prezzi, aperture e preparazione del
   }
   const log = await runFast(deps)
   assert.equal(calls.length, 2, JSON.stringify(log))
-  const bx = calls.find(c => c.mode === 'paper'), bg = calls.find(c => c.mode === 'paper:bitget')
+  const bx = calls.find(c => c.mode === 'live'), bg = calls.find(c => c.mode === 'live:bitget')
   assert.equal(bx.open, 100); assert.equal(bx.entry, 102); assert.equal(bx.envEx, 'bitunix'); assert.equal(bx.ctxEx, 'bitunix')
   assert.equal(bg.open, 101); assert.equal(bg.entry, 103); assert.equal(bg.envEx, 'bitget'); assert.equal(bg.ctxEx, 'bitget')
   assert.ok(bx.sec < bg.sec)

@@ -1,16 +1,16 @@
-// Prova più vicina al Reale (docs/be-e-prova-realistica.md): slittamento misurato dal vivo, per tipo d'entrata e d'uscita.
+// Slittamento vero del Reale, per tipo d'entrata e d'uscita e per exchange: serve a tarare la Simulazione.
 // Ogni sera il confronto serale (server/compare.js) lo ricalcola sugli ultimi 30 trade del Reale di ogni tipo e lo salva in
-// wt_meta `liveslip` (Bitunix) o `liveslip:<exchange>`: ogni Prova usa lo slittamento misurato sul Reale del suo exchange.
-// Con meno di 5 trade di un tipo vale lo 0,05%. Solo la Prova lo usa: il Reale ha i prezzi veri dell'exchange.
-// Costo in % del prezzo letto, positivo = peggio per te (mai negativo: la Prova non diventa più ottimista del prezzo letto).
+// wt_meta `liveslip` (Bitunix) o `liveslip:<exchange>`; la pagina del Reale lo mostra. Con meno di 5 trade di un tipo il valore
+// resta quello predefinito (0,05%) e si vede quanti trade ci sono.
+// Costo in % del prezzo letto, positivo = peggio per te (la media si ferma a 0: mai un vantaggio).
 import { db, q, getMeta, setMeta } from './db.js'
 import { acctKey, exSuffix, DEFAULT_EX } from '../shared/venues.js'
 
-export const PSLIP_KEY = 'liveslip'
-export const PSLIP_DEFAULT = 0.05
-export const PSLIP_MIN_N = 5
-export const PSLIP_LAST = 30
-export const PSLIP_KINDS = {
+export const SLIP_KEY = 'liveslip'
+export const SLIP_DEFAULT = 0.05
+export const SLIP_MIN_N = 5
+export const SLIP_LAST = 30
+export const SLIP_KINDS = {
   in_veloce: 'entrata veloce', in_minuto: 'entrata al minuto',
   candela: 'uscite a candela chiusa (nessuna conferma, resistenza, nessun progresso…)', segue: 'stop che segue e protezione del guadagno',
   chiusura: 'chiusura delle 15:59', freno: 'freno di mercato',
@@ -19,9 +19,9 @@ export const PSLIP_KINDS = {
 export const CANDLE_EXITS = new Set(['volume in calo', 'nessun progresso', 'nessuna conferma', 'fermo dopo 60 min', 'resistenza'])
 
 const r4 = x => Math.round(x * 10000) / 10000
-const dflt = () => ({ pct: PSLIP_DEFAULT, n: 0, src: 'predefinito' })
+const dflt = () => ({ pct: SLIP_DEFAULT, n: 0, src: 'predefinito' })
 export function defaultSlip() {
-  const v = Object.fromEntries(Object.keys(PSLIP_KINDS).map(k => [k, dflt()]))
+  const v = Object.fromEntries(Object.keys(SLIP_KINDS).map(k => [k, dflt()]))
   v.freno = { ...v.freno, step: 0 }
   return { at: null, values: v }
 }
@@ -51,8 +51,8 @@ export function liveExitKind(p) {
 export function measureSlip(rows) {
   const out = defaultSlip().values
   const take = (k, list) => {
-    const xs = list.slice(0, PSLIP_LAST)
-    if (xs.length < PSLIP_MIN_N) return { ...out[k], n: xs.length }
+    const xs = list.slice(0, SLIP_LAST)
+    if (xs.length < SLIP_MIN_N) return { ...out[k], n: xs.length }
     return { pct: r4(Math.max(0, xs.reduce((a, b) => a + b, 0) / xs.length)), n: xs.length, src: 'vivo' }
   }
   const ins = { veloce: [], minuto: [] }
@@ -81,8 +81,8 @@ export function measureSlip(rows) {
     list.sort((a, b) => a.at - b.at).forEach((x, i) => brake.push([x.rank ?? i, x.cost, x.at]))
   }
   brake.sort((a, b) => b[2] - a[2])
-  const bk = brake.slice(0, PSLIP_LAST)
-  if (bk.length >= PSLIP_MIN_N) {
+  const bk = brake.slice(0, SLIP_LAST)
+  if (bk.length >= SLIP_MIN_N) {
     // retta dei minimi quadrati: costo = base + passo × posizione (0 = la prima chiusa)
     const n = bk.length, mx = bk.reduce((a, x) => a + x[0], 0) / n, my = bk.reduce((a, x) => a + x[1], 0) / n
     const sxx = bk.reduce((a, x) => a + (x[0] - mx) ** 2, 0), sxy = bk.reduce((a, x) => a + (x[0] - mx) * (x[1] - my), 0)
@@ -97,24 +97,11 @@ export function measureSlip(rows) {
   return out
 }
 
-export const pslipKey = (ex = DEFAULT_EX) => PSLIP_KEY + exSuffix(ex)
+export const slipKey = (ex = DEFAULT_EX) => SLIP_KEY + exSuffix(ex)
 export async function updateLiveSlip(now = Date.now(), ex = DEFAULT_EX) {
   const rows = await q(db().from('wt_positions').select('day, side, reason, closed_at, exchange').eq('mode', acctKey('live', ex)).eq('status', 'closed').order('closed_at', { ascending: false }).limit(400))
-  const value = { at: now, values: measureSlip(rows), last: PSLIP_LAST, minN: PSLIP_MIN_N, dflt: PSLIP_DEFAULT }
-  await setMeta(pslipKey(ex), value)
+  const value = { at: now, values: measureSlip(rows), last: SLIP_LAST, minN: SLIP_MIN_N, dflt: SLIP_DEFAULT }
+  await setMeta(slipKey(ex), value)
   return value
 }
-export const loadLiveSlip = (ex = DEFAULT_EX) => getMeta(pslipKey(ex)).catch(() => null)
-
-// ---------- Prezzi della Prova ----------
-// entrata: prezzo letto + slittamento d'entrata (contro di te)
-export function provaEntry(saved, src, read, side) {
-  const v = slipValues(saved)[src === 'veloce' ? 'in_veloce' : 'in_minuto']
-  return { px: read * (1 + side * v.pct / 100), cost: v.pct, kind: src === 'veloce' ? 'in_veloce' : 'in_minuto' }
-}
-// uscita decisa dall'app: prezzo letto nel controllo − slittamento del tipo (contro di te); freno: + passo per posizione
-export function provaExit(saved, kind, read, side, rank = 0) {
-  const v = slipValues(saved)[kind]
-  const cost = kind === 'freno' ? v.pct + (v.step || 0) * rank : v.pct
-  return { px: read * (1 - side * cost / 100), cost: r4(cost), kind }
-}
+export const loadLiveSlip = (ex = DEFAULT_EX) => getMeta(slipKey(ex)).catch(() => null)

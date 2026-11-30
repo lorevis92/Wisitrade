@@ -18,7 +18,7 @@ globalThis.fetch = async url => {
 }
 const { __setDb } = await import('../server/db.js')
 const D = fakeDb({
-  wt_accounts: ['paper', 'live', 'paper:bitget', 'live:bitget'].map(mode => ({ mode, enabled: false, balance: 300, start_balance: 300, updated_at: 0, settings: {} })),
+  wt_accounts: ['live', 'live:bitget'].map(mode => ({ mode, enabled: false, balance: 0, start_balance: 0, updated_at: 0, settings: {} })),
   wt_meta: [], wt_positions: [], wt_prep: [], wt_subs: [],
 })
 __setDb(D.client)
@@ -85,9 +85,9 @@ try {
 
   await test('rotte della strategia: rispondono (codice di controllo richiesto)', async () => {
     Date.now = realNow
-    assert.equal((await call('/api/strategy?mode=paper&ex=bitunix')).status, 401)
-    const r = await call('/api/strategy?mode=paper&ex=bitunix', { key: 'admin-finto' })
-    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.mode, 'paper')
+    assert.equal((await call('/api/strategy?ex=bitunix')).status, 401)
+    const r = await call('/api/strategy?ex=bitunix', { key: 'admin-finto' })
+    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.mode, 'live')
     assert.equal((await call('/api/admin/check', { key: 'admin-finto' })).status, 200)
     assert.equal((await call('/api/push/key')).status, 200)
   })

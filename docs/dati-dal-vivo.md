@@ -1,6 +1,8 @@
-# Dati dal vivo: cosa salvano Prova e Reale e il confronto serale con la Simulazione
+# Dati dal vivo: cosa salva il Reale e il confronto serale con la Simulazione
 
-Scopo: confrontare ogni giorno quello che succede davvero (Reale e Prova) con la Simulazione dello stesso giorno, e misurare nel tempo dove la Simulazione si discosta dal vivo.
+> Dal 30 novembre 2026 la Prova non c'è più: il confronto serale è tra Reale e Simulazione. I giorni salvati prima possono contenere ancora `modes.paper` e `livePaper`; le sezioni sui risultati più sotto sono il referto di quei giorni.
+
+Scopo: confrontare ogni giorno quello che succede davvero nel Reale con la Simulazione dello stesso giorno, e misurare nel tempo dove la Simulazione si discosta dal vivo.
 
 Tutto quello che c'è qui è **solo registrazione**. Non cambiano le regole della strategia né il modo in cui il Reale apre e chiude.
 - Le registrazioni si fanno dopo l'ordine, mai prima.
@@ -37,7 +39,7 @@ Codice: `server/record.js` (registrazione), `server/compare.js` (confronto seral
 
 ## Cosa si salva adesso
 
-### 1. Ogni trade: `wt_positions.exchange.rec` (Prova e Reale)
+### 1. Ogni trade: `wt_positions.exchange.rec`
 
 Scritto all'apertura, aggiornato ogni minuto mentre la posizione è aperta, completato alla chiusura e la sera.
 
@@ -52,11 +54,9 @@ Scritto all'apertura, aggiornato ogni minuto mentre la posizione è aperta, comp
 | `state` | all'entrata: posizioni aperte (`openNow`), trade già fatti oggi (`takenToday`), posti del giorno (`maxPos`, `reduced` con l'indice basso), indice di attività, freno già scattato, risultato del giorno fino a lì, capitale dedicato, soglie di freno e limiti |
 | `mx` | prezzo più alto (`hi`, `hiAt`) e più basso (`lo`, `loAt`) toccati con la posizione aperta. Si calcolano sulle candele chiuse dopo quella d'entrata e sui prezzi letti a ogni controllo. `k` = massimo e minimo della candela d'entrata, tenuti a parte perché contengono anche i prezzi prima dell'entrata. Il massimo guadagno e la massima perdita in % si ricavano da qui (il confronto serale li calcola: `mfe`, `mae`) |
 | `exits[]` | una riga per uscita, metà compresa (`kind`: `metà` o `finale`). Campi: `reason`; `level` (livello del motore); `sigAt` e `bar` (quando è stata decisa: chiusura della candela, oppure il controllo sul prezzo del momento); `sentAt` e `doneAt` (invio e risposta di Bitunix); `fillPx`, `fillAt` e `slipPct` (eseguito); `qty`; `byExchange` (chiusa dallo stop di Bitunix, ora del segnale non nota); `asked` (motivo trovato dall'app, se poi la posizione risultava già chiusa da Bitunix) |
-| `exits[].readPx`, `exits[].rank`, `exits[].prova` | prezzo letto nel controllo che ha deciso l'uscita; ordine di chiusura nel freno; in Prova, il tipo e lo slittamento applicati (docs/be-e-prova-realistica.md). All'entrata della Prova: `exchange.prova` = prezzo letto, tipo e slittamento |
+| `exits[].readPx`, `exits[].rank` | prezzo letto nel controllo che ha deciso l'uscita; ordine di chiusura nel freno. Servono alla misura dello slittamento per tipo (docs/slittamento-reale.md) |
 | `hist` | Reale: dati della posizione chiusa dallo storico di Bitunix (aperta e chiusa alle, prezzi medi, commissioni, funding, risultato, liquidazione) |
 | `bx` | Reale, aggiunto la sera: esecuzioni vere di Bitunix (`fills`) e i loro totali per ordine (`orders`: id, quantità, prezzo medio, commissione, ora, maker o taker). L'entrata vera va in `entry.bxPx` e `entry.bxAt`; ogni uscita riceve `fillAt`, `orderId`, `fee` e `role` del suo ordine di chiusura |
-
-In Prova `fillPx` è il prezzo a cui Prova registra l'operazione (il livello del segnale): Prova non ha esecuzioni vere.
 
 ### 2. Segnali (aperti e scartati): wt_meta `sig:<giorno>:<modalità>:<titolo>`
 
@@ -98,8 +98,7 @@ Scritte una volta, dalle 9:25 alle 9:29 di New York; vince la prima. Contengono:
 - `settings`: impostazioni usate, con i soli titoli operabili;
 - `chosen`: titoli scelti;
 - `excluded`: titoli esclusi perché non operabili, con il motivo;
-- `capital`: capitale dedicato di partenza;
-- `balance`: saldo di Prova.
+- `capital`: capitale dedicato di partenza.
 
 Servono al confronto serale per simulare il giorno con le regole di quel giorno, anche se le impostazioni cambiano dopo. Se si modificano durante la giornata, conta la versione delle 9:25.
 
@@ -111,11 +110,11 @@ Servono al confronto serale per simulare il giorno con le regole di quel giorno,
 1. Carica le candele dell'archivio (40 giorni prima, come la Simulazione).
 2. Ricostruisce `exchange.rec` dei trade che non ce l'hanno: i giorni prima di questa versione (vedi sotto).
 3. Reale: legge le esecuzioni vere dallo storico di Bitunix e le aggiunge in `rec.bx`. Solo lettura. Se il tempo non basta, continua al giro dopo.
-4. Simula il giorno per ogni modalità. Usa le sue impostazioni del giorno (`dayset`; se mancano, quelle attuali, segnato `settingsFrom: "attuali"`) e il capitale di inizio giornata (quello del primo trade, altrimenti `dayset`). Per il Reale lo stop oltre la liquidazione non si apre mai e la commissione è quella vera, 0,06%. Lo slittamento è quello impostato.
+4. Simula il giorno del Reale. Usa le sue impostazioni del giorno (`dayset`; se mancano, quelle attuali, segnato `settingsFrom: "attuali"`) e il capitale di inizio giornata (quello del primo trade, altrimenti `dayset`). Per il Reale lo stop oltre la liquidazione non si apre mai e la commissione è quella vera, 0,06%. Lo slittamento è quello impostato.
 5. Salva il confronto.
 
 **Contenuto di `cmp:<giorno>`:**
-- `modes.live`, `modes.paper`:
+- `modes.live`:
   - `sim` e `real`: numero di trade e risultato in USDT e in % del capitale;
   - `sim.limitEvents`: freno e limiti scattati nella Simulazione;
   - `matched`, `onlySim`, `onlyReal`: trade presenti in tutti e due, solo nella Simulazione, solo nel vivo;
@@ -128,7 +127,6 @@ Servono al confronto serale per simulare il giorno con le regole di quel giorno,
   - `resPct`: risultato del vivo meno quello della Simulazione, in punti %;
   - `sameReason`, `exitMin`: stesso motivo d'uscita e minuti di differenza all'uscita.
   - Se c'è un solo lato, `why` dice perché manca l'altro (motivo dello scarto nel vivo o nella Simulazione).
-- `livePaper`: Reale e Prova sugli stessi titoli, con le stesse differenze.
 - `firsts`: primo prezzo oltre la soglia, dal controllo veloce (`src: "veloce"`, al secondo) oppure, per i giorni senza, dalle candele (`src: "candele"`, al minuto).
 - `immediate`: posizioni del Reale aperte e chiuse subito, con il costo vero.
 - `rebuilt`, `bitunix`, `ms`: trade ricostruiti, esecuzioni lette da Bitunix, durata.

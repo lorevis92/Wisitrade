@@ -1,5 +1,5 @@
 // Motore della strategia "Apertura USA": le stesse regole di entrata e uscita, minuto per minuto,
-// usate da Prova e Reale (server/strategy.js, ogni minuto) e dalla Simulazione (runSimulation, sui dati archiviati).
+// usate dal Reale (server/strategy.js, ogni minuto) e dalla Simulazione (runSimulation, sui dati archiviati).
 // Qui non c'è nessun accesso a database o a Bitunix: solo calcoli.
 import { sizing, pathOf, walk, exitReason, pnlOf, closeMinute, isTradingDay, HOLIDAYS, tierFor, liqPriceOf, stopPastLiq } from './opening.js'
 import { ny, weekdayOf } from './time.js'
@@ -222,7 +222,7 @@ export function signalRank(s, { sig, prep, bars, idx }) {
 }
 export const bySignal = (a, b) => a.sig.k.t - b.sig.k.t || a.rank - b.rank
 
-// ---------- Limiti di perdita e freno di mercato (stesse regole per Simulazione, Prova e Reale) ----------
+// ---------- Limiti di perdita e freno di mercato (stesse regole per Simulazione e Reale) ----------
 // dayRef = capitale a inizio giornata, dayPnl = trade chiusi oggi, openPnl = posizioni aperte (al prezzo attuale),
 // totalRef = riferimento della perdita totale (partenza), balance = capitale attuale.
 export function lossCheck(s, { dayRef, dayPnl = 0, openPnl = 0, totalRef = null, balance = null }) {
@@ -404,7 +404,7 @@ export function* simulationSteps(days, s, { from, to, capital, limits = {}, mind
     let stopNew = halted ? 'strategia ferma (perdita massima totale)' : null // motivo per non aprire altri trade oggi
     const lastPx = {}
     const dayPnlNow = () => dayTrades.reduce((a, t) => a + t.pnl, 0)
-    // capitale di riferimento dei limiti: quello usato a inizio giornata (con "% saldo" = saldo, con "Cifra" = la cifra), come in Prova e Reale
+    // capitale di riferimento dei limiti: quello usato a inizio giornata (con "% saldo" = saldo, con "Cifra" = la cifra), come nel Reale
     const dayRef = sizing(s, startBal).capital
     const event = (type, m, extra = {}) => limitEvents.push({ day, type, min: m, dayPnl: dayPnlNow(), dayPct: dayRef > 0 ? dayPnlNow() / dayRef * 100 : 0, ...extra })
     const checkAfterClose = m => {

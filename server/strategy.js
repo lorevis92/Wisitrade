@@ -1,9 +1,8 @@
-// Motore dal vivo della strategia "Apertura USA", per ogni exchange (shared/venues.js, adattatori in server/exchanges/)
-// e per le due modalità di ognuno:
-//  - Prova: capitale fittizio, ordini simulati al prezzo letto con lo slittamento misurato nel Reale di quell'exchange
-//  - Reale: ordini veri sull'exchange, solo se LIVE_TRADING=on, il conto Reale di quell'exchange è attivo e le sue chiavi API ci sono
-// Ogni exchange è un conto a sé (chiave del conto: paper, live per Bitunix; paper:bitget, live:bitget…): impostazioni,
-// capitale, limiti, freno, titoli operabili, prenotazioni, storico. Prezzi e candele sono quelli del suo exchange.
+// Motore dal vivo della strategia "Apertura USA" nel Reale, per ogni exchange (shared/venues.js, adattatori in server/exchanges/):
+// ordini veri sull'exchange, solo se LIVE_TRADING=on, il conto Reale di quell'exchange è attivo e le sue chiavi API ci sono.
+// Ogni exchange è un conto a sé (chiave del conto: live per Bitunix, live:bitget…): impostazioni, capitale, limiti, freno,
+// titoli operabili, prenotazioni, storico. Prezzi e candele sono quelli del suo exchange. Si leggono solo i conti di
+// ACCOUNT_KEYS: le righe della vecchia Prova nel database non vengono mai eseguite.
 // Gira ogni minuto dentro /api/cron/tick con le candele da 1 minuto già scaricate (per exchange); gli exchange accesi
 // girano in contemporanea.
 import { ASSET_MAP } from '../shared/assets.js'
@@ -12,13 +11,12 @@ import { prepFromBars, findEntry, newPosition, stepBar, riskFor, liqBlocks, inde
 import { openLive as openLiveSafe, closeOurs, closePart, ensureIsolated, checkStop, LiveSkip } from './live.js'
 import { getCapital, applyTrade, checkLimits, markHalted, markDayStop } from './capital.js'
 import { adapter, adapterOf, liveAllowedEx, pairFor } from './exchanges/index.js'
-import { EX_LIST, DEFAULT_EX, acctKey, exOf, isLive, acctName, acctUrl, exSuffix, prepDay, exName } from '../shared/venues.js'
+import { EX_LIST, DEFAULT_EX, ACCOUNT_KEYS, acctKey, exOf, isLive, acctName, acctUrl, exSuffix, prepDay, exName } from '../shared/venues.js'
 import { todayIndex, INDEX_READY_MIN } from './mindex.js'
 import { db, q, getMeta, setMeta } from './db.js'
 import { notifyTrades } from './push.js'
 import { ny, OPEN_MIN } from './session.js'
 import { operable, keepOperable, markNotOperable, isApiReject, RECHECK_DAYS } from './operable.js'
-import { provaEntry, provaExit, loadLiveSlip, CANDLE_EXITS } from './pslip.js'
 import { entryRec, exitRec, trackBar, trackPx, saveEvents, sigEv, histSnap, daySnapshot } from './record.js'
 
 // ordini veri: LIVE_TRADING=on e le chiavi di quell'exchange (senza argomento: Bitunix, come prima)
@@ -26,7 +24,7 @@ export const liveAllowed = (ex = DEFAULT_EX) => liveAllowedEx(ex)
 
 const fmt = p => (p >= 1000 ? p.toFixed(1) : p >= 100 ? p.toFixed(2) : p >= 1 ? p.toFixed(3) : p.toPrecision(4))
 const sgn = v => `${v >= 0 ? '+' : ''}${v.toFixed(2)}`
-const modeName = m => acctName(m) // "Reale Bitunix", "Prova Bitget"…
+const modeName = m => acctName(m) // "Reale Bitunix", "Reale Bitget"
 
 // Colonne aggiunte con la migrazione della liquidazione: se schema.sql non è ancora stato rilanciato si salva senza
 const NEW_COLS = ['liq_price', 'entry_bar', 'funding', 'half_done', 'half_px', 'half_qty', 'np_done']
@@ -126,59 +124,56 @@ async function liveClosed(p) {
 async function closePos(p, exit, reason, accounts, notes, { liq = false, level = null, sig = null } = {}) {
   const acc = accounts[p.mode]
   const s = settingsFor(p.mode, acc.settings)
-  const live = isLive(p.mode), X = exName(exOf(p.mode))
+  const X = exName(exOf(p.mode))
   let note = null, real = null
   const sigOut = level ?? exit // livello d'uscita (stop, livello che segue, chiusura della candela): per lo slittamento
   const reasonIn = reason
   let exchangeClosed = false
   const tSent = Date.now() // solo registrazione: quando parte la chiusura (sig.at = quando è stata decisa)
   let tDone = null
-  if (live) {
-    try {
-      const r = await closeLive(p, exit)
-      tDone = Date.now()
-      real = await liveClosed(p)
-      if (r.closedByExchange) {
-        // chiusa dall'exchange: stop loss di sicurezza oppure liquidazione
-        exit = real?.closePrice ?? r.price
-        liq = !!(real?.liqQty > 0) || (!!p.liq_price && (p.side > 0 ? exit <= p.liq_price * 1.001 : exit >= p.liq_price * 0.999))
-        reason = liq ? 'liquidazione' : `stop loss (${X})`
-        exchangeClosed = true
-      } else {
-        liq = false // chiusa da noi a mercato prima della liquidazione
-        if (real?.closePrice) exit = real.closePrice
-      }
-    } catch (e) { note = `chiusura su ${X} non riuscita: ${e.message}`; reason = `${reason} · da verificare` }
-  }
-  const fee = live ? adapterOf(p.mode).takerFee : s.fee
+  try {
+    const r = await closeLive(p, exit)
+    tDone = Date.now()
+    real = await liveClosed(p)
+    if (r.closedByExchange) {
+      // chiusa dall'exchange: stop loss di sicurezza oppure liquidazione
+      exit = real?.closePrice ?? r.price
+      liq = !!(real?.liqQty > 0) || (!!p.liq_price && (p.side > 0 ? exit <= p.liq_price * 1.001 : exit >= p.liq_price * 0.999))
+      reason = liq ? 'liquidazione' : `stop loss (${X})`
+      exchangeClosed = true
+    } else {
+      liq = false // chiusa da noi a mercato prima della liquidazione
+      if (real?.closePrice) exit = real.closePrice
+    }
+  } catch (e) { note = `chiusura su ${X} non riuscita: ${e.message}`; reason = `${reason} · da verificare` }
+  const fee = adapterOf(p.mode).takerFee
   let { pnl, fees } = pnlOf(p, exit, fee, { liq })
   let funding = null
   if (real) {
-    // Reale: commissioni e funding veri dell'exchange (funding con segno: negativo = pagato)
+    // commissioni e funding veri dell'exchange (funding con segno: negativo = pagato)
     if (real.fee !== null) fees = Math.abs(real.fee)
     funding = real.funding
     const gross = pnlOf(p, exit, 0, { liq }).gross // comprende la metà già chiusa con "Metà subito"
     pnl = gross - fees + (funding || 0)
   }
-  // Reale: prezzi del segnale e prezzi eseguiti sull'exchange, commissioni vere (slittamento per lato)
-  let exchange = live && p.exchange ? {
+  // prezzi del segnale e prezzi eseguiti sull'exchange, commissioni vere (slittamento per lato)
+  let exchange = p.exchange ? {
     ...p.exchange,
     slip: { ...(p.exchange.slip || {}), sigOut: exchangeClosed ? (p.exchange.sl ?? p.init_stop) : sigOut, fillOut: real?.closePrice ?? null, fee: real?.fee ?? null, funding: real?.funding ?? null, byExchange: exchangeClosed },
   } : null
-  // registrazione dell'uscita (Prova e Reale): motivo, livello e ora del segnale, invio, prezzo eseguito
+  // registrazione dell'uscita: motivo, livello e ora del segnale, invio, prezzo eseguito
   if (p.exchange?.rec) try {
     const rec = { ...p.exchange.rec, exits: [...(p.exchange.rec.exits || [])] }
     rec.exits.push(exitRec(p, {
       reason, level: exchangeClosed ? (p.exchange.sl ?? p.init_stop) : sigOut, sigAt: exchangeClosed ? null : (sig?.at ?? tSent), bar: sig?.bar ?? null,
-      sentAt: exchangeClosed ? null : tSent, doneAt: tDone, fillPx: live ? (real?.closePrice ?? null) : exit,
-      fillAt: live ? null : tSent, qty: p.qty - (p.half_done && p.half_qty > 0 ? p.half_qty : 0), byExchange: exchangeClosed,
+      sentAt: exchangeClosed ? null : tSent, doneAt: tDone, fillPx: real?.closePrice ?? null,
+      fillAt: null, qty: p.qty - (p.half_done && p.half_qty > 0 ? p.half_qty : 0), byExchange: exchangeClosed,
     }))
-    // prezzo letto nel controllo che ha deciso l'uscita (misura dello slittamento per la Prova) e, in Prova, il modello usato
+    // prezzo letto nel controllo che ha deciso l'uscita e ordine di chiusura del freno (misura dello slittamento, server/slippage.js)
     if (sig?.px > 0) rec.exits.at(-1).readPx = sig.px
     if (sig?.rank !== undefined) rec.exits.at(-1).rank = sig.rank
-    if (sig?.prova) rec.exits.at(-1).prova = sig.prova
     if (reasonIn !== reason) rec.exits.at(-1).asked = reasonIn
-    if (live && real?.raw) rec.hist = histSnap(real.raw)
+    if (real?.raw) rec.hist = histSnap(real.raw)
     exchange = { ...(exchange || p.exchange), rec }
   } catch { /* solo registrazione: la chiusura si salva comunque */ }
   await updatePos(p.id, {
@@ -187,10 +182,6 @@ async function closePos(p, exit, reason, accounts, notes, { liq = false, level =
     half_done: !!p.half_done, half_px: p.half_px ?? null, half_qty: p.half_qty ?? null, np_done: !!p.np_done,
     ...(funding !== null ? { funding } : {}), ...(note ? { note } : {}),
   })
-  if (!live) {
-    const fresh = await q(db().from('wt_accounts').select('balance').eq('mode', p.mode).single())
-    await q(db().from('wt_accounts').update({ balance: fresh.balance + pnl }).eq('mode', p.mode))
-  }
   // capitale dedicato: si aggiorna con il risultato vero del trade; perdita massima totale superata → strategia ferma
   if (s.capitalMode === 'dedicated') {
     const st = await applyTrade(p.mode, pnl)
@@ -242,9 +233,7 @@ async function brakeCheck(ctx, accRows) {
     for (const p of open) {
       const px = pxOf(p)
       if (!px) continue
-      // Prova: prezzo letto meno lo slittamento misurato nel Reale, che cresce con l'ordine di chiusura (il Reale le chiude una dopo l'altra)
-      const pv = !isLive(mode) ? provaExit(ctx.pslip, 'freno', px, p.side, rank) : null
-      await closePos(p, pv ? pv.px : px, 'freno di mercato', accounts, notes, { level: px, sig: { at: Date.now(), px, rank, ...(pv ? { prova: { kind: pv.kind, cost: pv.cost } } : {}) } }).catch(() => {})
+      await closePos(p, px, 'freno di mercato', accounts, notes, { level: px, sig: { at: Date.now(), px, rank } }).catch(() => {})
       rank++
     }
     state[mode] = { at: Date.now(), loss, pct: dayRef ? loss / dayRef * 100 : null }
@@ -289,7 +278,7 @@ async function manage(p, ctx) {
   // fine giornata: chiudi tutto un minuto prima della chiusura della borsa
   if (exit === null && nowMin >= closeMin - 1 && px) { exit = px; reason = 'chiusura'; sig = { at: now, px } }
 
-  // "Metà subito" appena scattata: nel Reale chiude davvero metà posizione sull'exchange
+  // "Metà subito" appena scattata: chiude davvero metà posizione sull'exchange
   if (!halfBefore && p.half_done && !(await newColsOk())) {
     // schema.sql non ancora rilanciato: la metà non si può salvare, quindi non si chiude niente
     p.half_done = false; p.half_qty = null; p.half_px = null
@@ -299,41 +288,25 @@ async function manage(p, ctx) {
     let msg = `metà chiusa a ${fmt(p.half_px)}, stop al prezzo d'entrata`
     const halfLevel = p.half_px, tHalf = Date.now()
     let tHalfDone = null
-    if (isLive(p.mode)) {
-      const X = exName(exOf(p.mode))
-      try {
-        const r = await closeHalfLive(p)
-        tHalfDone = Date.now()
-        p.half_qty = r.qty
-        if (px) p.half_px = px
-        msg = `metà chiusa a ${fmt(p.half_px)} su ${X}, stop al prezzo d'entrata`
-      } catch (e) {
-        p.half_qty = 0 // la posizione resta intera; lo stop resta comunque al prezzo d'entrata
-        msg = `metà non chiusa su ${X} (${e.message}), stop al prezzo d'entrata`
-      }
+    const X = exName(exOf(p.mode))
+    try {
+      const r = await closeHalfLive(p)
+      tHalfDone = Date.now()
+      p.half_qty = r.qty
+      if (px) p.half_px = px
+      msg = `metà chiusa a ${fmt(p.half_px)} su ${X}, stop al prezzo d'entrata`
+    } catch (e) {
+      p.half_qty = 0 // la posizione resta intera; lo stop resta comunque al prezzo d'entrata
+      msg = `metà non chiusa su ${X} (${e.message}), stop al prezzo d'entrata`
     }
     // registrazione della metà: livello del motore, invio, prezzo letto (quello eseguito vero arriva la sera dallo storico dell'exchange)
-    const lv = isLive(p.mode)
     if (rec) try {
-      rec.exits = [...(rec.exits || []), exitRec(p, { kind: 'metà', reason: 'metà subito', level: halfLevel, sigAt: tHalf, sentAt: lv ? tHalf : null, doneAt: tHalfDone, fillPx: lv ? (p.half_qty > 0 ? px : null) : halfLevel, fillAt: lv ? null : tHalf, qty: p.half_qty ?? p.qty / 2 })]
+      rec.exits = [...(rec.exits || []), exitRec(p, { kind: 'metà', reason: 'metà subito', level: halfLevel, sigAt: tHalf, sentAt: tHalf, doneAt: tHalfDone, fillPx: p.half_qty > 0 ? px : null, fillAt: null, qty: p.half_qty ?? p.qty / 2 })]
       recCh = true
     } catch { /* solo registrazione */ }
     notes.push({ title: `½ ${p.symbol}: ${msg}`, body: modeName(p.mode), url: acctUrl(p.mode), tag: `pos-${p.id}-half` })
   }
 
-  // Prova più vicina al Reale (docs/be-e-prova-realistica.md): le uscite decise dall'app si registrano al prezzo letto in questo
-  // controllo meno lo slittamento misurato nel Reale dello stesso exchange per quel tipo; lo stop sull'exchange (livello = stop
-  // iniziale) e la liquidazione restano come sono. Il livello del motore resta in exchange.rec.
-  if (exit !== null && !isLive(p.mode) && !liq && px > 0) {
-    const exchangeStop = !CANDLE_EXITS.has(reason) && reason !== 'chiusura' && Math.abs(exitLevel(p, s) - p.init_stop) <= Math.abs(p.entry) * 1e-9
-    const kind = reason === 'chiusura' ? 'chiusura' : CANDLE_EXITS.has(reason) ? 'candela' : exchangeStop ? null : 'segue'
-    if (kind) {
-      const pv = provaExit(ctx.pslip, kind, px, p.side)
-      level = level ?? exit
-      exit = pv.px
-      sig = { ...(sig || { at: now, px }), prova: { kind, cost: pv.cost } }
-    }
-  }
   if (exit !== null) return closePos(p, exit, reason, accounts, notes, { liq, level, sig })
   await updatePos(p.id, {
     best: p.best, last_bar: p.last_bar, init_stop: p.init_stop, halved: p.halved, stale_done: p.stale_done, confirmed: p.confirmed, volx: p.volx,
@@ -384,7 +357,7 @@ async function stopWatch(ctx, log) {
       const px = ctx.series[p.symbol]?.['1m']?.at(-1)?.c ?? ctx.lastPrice[p.symbol] ?? p.entry
       try { await closePos(p, px, `stop mancante su ${X}`, ctx.accounts, ctx.notes) } catch (e) { (log.errors ||= []).push(`${p.symbol} stop: ${e.message}`) }
       await markNotOperable(p.symbol, 'stop', r.why, Date.now(), ex).catch(() => false)
-      ctx.notes.push({ title: `⚠ ${p.symbol}: stop sparito su ${X}`, body: `Lo stop della posizione non c'era più e non sono riuscito a rimetterlo (${r.why}). Posizione chiusa; titolo escluso per ${RECHECK_DAYS} giorni (Prova e Reale ${X}). ${modeName(mode)}`, url: acctUrl(mode), tag: `sl-${p.id}` })
+      ctx.notes.push({ title: `⚠ ${p.symbol}: stop sparito su ${X}`, body: `Lo stop della posizione non c'era più e non sono riuscito a rimetterlo (${r.why}). Posizione chiusa; titolo escluso per ${RECHECK_DAYS} giorni su ${X}. ${modeName(mode)}`, url: acctUrl(mode), tag: `sl-${p.id}` })
       continue
     }
     if (c.unknownRun === UNKNOWN_ALERT) ctx.notes.push({ title: `⚠ ${p.symbol}: stop non verificabile`, body: `Da ${UNKNOWN_ALERT} minuti non riesco a leggere da ${X} lo stop della posizione (${r.why}). Controlla su ${X}. ${modeName(mode)}`, url: acctUrl(mode), tag: `slr-${p.id}` })
@@ -502,8 +475,9 @@ export async function accountGate(env, ctx, acc, dayPos) {
 // price = prezzo attuale (per la quantità dell'ordine nel Reale). Restituisce la posizione salvata o null.
 export async function openSignal(env, ctx, gate, dayPos, { sym, sig, prep, price, timing }) {
   const { today, notes, accounts } = ctx
-  const { s, mode, taken, ded, rule, acc } = gate
-  const live = isLive(mode), ex = exOf(mode), a = adapter(ex), X = a.name
+  const { s, mode, taken, ded, rule } = gate
+  const ex = exOf(mode), a = adapter(ex), X = a.name
+  if (!isLive(mode)) return null // solo i conti del Reale
   const now = Date.now()
   // registrazione: ogni scarto di questo segnale resta con ora, prezzo, soglia e lato (wt_meta sig:...)
   const ev = sigEv(sig, timing)
@@ -511,88 +485,72 @@ export async function openSignal(env, ctx, gate, dayPos, { sym, sig, prep, price
   if (taken.some(p => p.symbol === sym)) return null
   if (rule.maxPos > 0 && taken.length >= rule.maxPos) { skip('limite posizioni al giorno'); return null }
   const { k, side } = sig
-  // nel Reale si entra solo se il segnale è appena scattato (niente entrate in ritardo a prezzi peggiori)
-  if (live && now - (k.t + MIN) > 2 * MIN) { skip('segnale scattato mentre il controllo era fermo'); return null }
+  // si entra solo se il segnale è appena scattato (niente entrate in ritardo a prezzi peggiori)
+  if (now - (k.t + MIN) > 2 * MIN) { skip('segnale scattato mentre il controllo era fermo'); return null }
 
-  let base = acc.balance
-  if (live) {
-    // nel Reale la base è il saldo TOTALE dell'exchange (equity), anche con il capitale dedicato: ogni trade ha lo stesso
-    // margine (la % scelta del capitale dedicato), qualunque sia il numero di posizioni già aperte. Il saldo libero serve
-    // solo come protezione qui sotto (il margine del singolo trade deve starci).
-    if (env.liveBalance === null) env.liveBalance = await a.account().catch(() => null)
-    base = env.liveBalance?.equity ?? 0
-  }
+  // la base è il saldo TOTALE dell'exchange (equity), anche con il capitale dedicato: ogni trade ha lo stesso margine
+  // (la % scelta del capitale dedicato), qualunque sia il numero di posizioni già aperte. Il saldo libero serve solo come
+  // protezione qui sotto (il margine del singolo trade deve starci).
+  if (env.liveBalance === null) env.liveBalance = await a.account().catch(() => null)
+  const base = env.liveBalance?.equity ?? 0
   const { capital, margin, notional } = sizing(s, base, ded ? ded.current : undefined)
   if (!(margin >= 1)) { skip('capitale insufficiente'); return null }
-  if (live && env.liveBalance && margin > env.liveBalance.available) { skip(`saldo disponibile su ${X} insufficiente`); return null }
+  if (env.liveBalance && margin > env.liveBalance.available) { skip(`saldo disponibile su ${X} insufficiente`); return null }
   const unit = prep.unit
   // margine di mantenimento e leva massima dell'exchange per questo titolo e questo valore della posizione
   const risk = riskFor(await env.lim(sym), notional, s)
-  if (live && risk.maxLev && s.leverage > risk.maxLev) { skip(`leva ${s.leverage}x oltre il massimo ${X} (${risk.maxLev}x)`); return null }
+  if (risk.maxLev && s.leverage > risk.maxLev) { skip(`leva ${s.leverage}x oltre il massimo ${X} (${risk.maxLev}x)`); return null }
   let pos = newPosition({ mode, day: today, symbol: sym, sig, s, prep, size: { capital, margin, notional }, risk })
-  // stop loss oltre il prezzo di liquidazione: non si apre (nel Reale sempre)
-  if ((live || s.liqGuard) && liqBlocks(pos)) { skip('stop oltre la liquidazione'); return null }
+  // stop loss oltre il prezzo di liquidazione: non si apre mai
+  if (liqBlocks(pos)) { skip('stop oltre la liquidazione'); return null }
   // prenotazione del titolo: se un altro controllo l'ha già preso (o lo sta aprendo) non si fa niente
   if (!(await claimSymbol(mode, today, sym, timing?.src || 'minuto'))) { env.note(mode, sym, 'già preso da un altro controllo', ev); return null }
   // level = soglia in cui scatta il segnale (minuto: è il prezzo d'entrata del segnale; veloce: apertura ± soglia)
   const tm = { src: timing?.src || 'minuto', signalAt: timing?.signalAt ?? now, sigPx: timing?.sigPx ?? sig.entry, level: timing?.level ?? sig.entry }
-  if (live) {
-    const pair = await pairFor(ex, sym)
-    if (!pair) { skip(`perpetual non disponibile su ${X}`); return null }
-    if (env.liveIds === null) env.liveIds = await ourLiveIds(mode)
-    try {
-      tm.orderAt = Date.now()
-      const r = await openLiveSafe(a.api, { perp: a.perpOf(sym), pair, side, notional, price, leverage: s.leverage, stopDist: s.sl * unit, ourIds: env.liveIds, clientId: `${a.clientPrefix}${Date.now()}${sym}`.slice(0, 32) })
-      if (r.unidentified) {
-        skip(`ordine inviato ma posizione non riconosciuta (${r.why}): da controllare`)
-        notes.push({ title: `⚠ ${sym}: controlla ${X}`, body: `Ordine ${r.orderId || ''} inviato ma la posizione non è riconoscibile con certezza (${r.why}). La strategia non la gestisce: controllala e chiudila a mano. ${modeName(mode)}`, url: acctUrl(mode), tag: `err-${sym}` })
-        return null
-      }
-      tm.fillAt = r.exchange.fillAt ?? Date.now()
-      pos = { ...pos, entry: r.entry, qty: r.qty, leverage: r.leverage, best: r.entry, init_stop: r.entry - side * s.sl * unit, opened_at: now,
-        exchange: { ...r.exchange, slip: { sigIn: tm.level, sigPx: tm.sigPx, fillIn: r.entry }, timing: tm } }
-      env.liveIds.add(String(r.exchange.positionId))
-      // prezzo di liquidazione vero dell'exchange, altrimenti calcolato sul prezzo eseguito
-      pos.liq_price = r.liqPrice || liqPriceOf(pos, risk.mmr, s.liqFee)
-    } catch (e) {
-      // posizione aperta e chiusa subito (stop rifiutato, margine non isolato): il costo vero va nel capitale dedicato
-      if (e.closed) await immediateCost(sym, e.closed, today, notes, mode).catch(() => null)
-      // l'exchange non accetta questo titolo via API (ordine o stop loss): segnato come non operabile, non si ritenta per qualche giorno
-      if (e.noSl || isApiReject(e.message, ex)) {
-        const kind = e.noSl ? 'stop' : 'ordini'
-        const fresh = await markNotOperable(sym, kind, e.message, Date.now(), ex).catch(() => false)
-        skip(`non operabile via API: ${kind === 'stop' ? 'stop loss non accettato' : 'ordine rifiutato'} (${e.message})`)
-        if (fresh) notes.push({ title: `⚠ ${sym}: non operabile via API`, body: `${kind === 'stop' ? `${X} non accetta lo stop loss via API (posizione chiusa subito)` : `${X} rifiuta gli ordini via API`}. Non lo tento più per ${RECHECK_DAYS} giorni (Prova e Reale ${X}). ${modeName(mode)}`, url: acctUrl(mode), tag: `api-${sym}` })
-        return null
-      }
-      if (e instanceof LiveSkip) {
-        skip(e.message)
-        if (e.notify) notes.push({ title: `⚠ ${sym}: trade non aperto`, body: `${e.message} · ${modeName(mode)}`, url: acctUrl(mode), tag: `err-${sym}` })
-        return null
-      }
-      skip(`ordine non riuscito: ${e.message}`)
-      notes.push({ title: `⚠ ${sym}: ordine non riuscito`, body: `${e.message} · ${modeName(mode)}`, url: acctUrl(mode), tag: `err-${sym}` })
+  const pair = await pairFor(ex, sym)
+  if (!pair) { skip(`perpetual non disponibile su ${X}`); return null }
+  if (env.liveIds === null) env.liveIds = await ourLiveIds(mode)
+  try {
+    tm.orderAt = Date.now()
+    const r = await openLiveSafe(a.api, { perp: a.perpOf(sym), pair, side, notional, price, leverage: s.leverage, stopDist: s.sl * unit, ourIds: env.liveIds, clientId: `${a.clientPrefix}${Date.now()}${sym}`.slice(0, 32) })
+    if (r.unidentified) {
+      skip(`ordine inviato ma posizione non riconosciuta (${r.why}): da controllare`)
+      notes.push({ title: `⚠ ${sym}: controlla ${X}`, body: `Ordine ${r.orderId || ''} inviato ma la posizione non è riconoscibile con certezza (${r.why}). La strategia non la gestisce: controllala e chiudila a mano. ${modeName(mode)}`, url: acctUrl(mode), tag: `err-${sym}` })
       return null
     }
-  } else {
-    // Prova: eseguito subito al prezzo del segnale
-    tm.orderAt = tm.fillAt = Date.now()
-    // prezzo letto + slittamento d'entrata misurato nel Reale (docs/be-e-prova-realistica.md); stop e liquidazione dal prezzo
-    // così ottenuto, come nel Reale dal prezzo eseguito. Le regole che guardano il prezzo d'entrata decidono su questo prezzo.
-    const pv = tm.sigPx > 0 ? provaEntry(ctx.pslip, tm.src, tm.sigPx, side) : null
-    if (pv) {
-      pos = { ...pos, entry: pv.px, qty: notional / pv.px, best: pv.px, init_stop: pv.px - side * s.sl * unit }
-      pos.liq_price = liqPriceOf(pos, risk.mmr, s.liqFee)
+    tm.fillAt = r.exchange.fillAt ?? Date.now()
+    pos = { ...pos, entry: r.entry, qty: r.qty, leverage: r.leverage, best: r.entry, init_stop: r.entry - side * s.sl * unit, opened_at: now,
+      exchange: { ...r.exchange, slip: { sigIn: tm.level, sigPx: tm.sigPx, fillIn: r.entry }, timing: tm } }
+    env.liveIds.add(String(r.exchange.positionId))
+    // prezzo di liquidazione vero dell'exchange, altrimenti calcolato sul prezzo eseguito
+    pos.liq_price = r.liqPrice || liqPriceOf(pos, risk.mmr, s.liqFee)
+  } catch (e) {
+    // posizione aperta e chiusa subito (stop rifiutato, margine non isolato): il costo vero va nel capitale dedicato
+    if (e.closed) await immediateCost(sym, e.closed, today, notes, mode).catch(() => null)
+    // l'exchange non accetta questo titolo via API (ordine o stop loss): segnato come non operabile, non si ritenta per qualche giorno
+    if (e.noSl || isApiReject(e.message, ex)) {
+      const kind = e.noSl ? 'stop' : 'ordini'
+      const fresh = await markNotOperable(sym, kind, e.message, Date.now(), ex).catch(() => false)
+      skip(`non operabile via API: ${kind === 'stop' ? 'stop loss non accettato' : 'ordine rifiutato'} (${e.message})`)
+      if (fresh) notes.push({ title: `⚠ ${sym}: non operabile via API`, body: `${kind === 'stop' ? `${X} non accetta lo stop loss via API (posizione chiusa subito)` : `${X} rifiuta gli ordini via API`}. Non lo tento più per ${RECHECK_DAYS} giorni. ${modeName(mode)}`, url: acctUrl(mode), tag: `api-${sym}` })
+      return null
     }
-    pos = { ...pos, exchange: { timing: tm, ...(pv ? { prova: { read: tm.sigPx, kind: pv.kind, cost: pv.cost } } : {}) } }
+    if (e instanceof LiveSkip) {
+      skip(e.message)
+      if (e.notify) notes.push({ title: `⚠ ${sym}: trade non aperto`, body: `${e.message} · ${modeName(mode)}`, url: acctUrl(mode), tag: `err-${sym}` })
+      return null
+    }
+    skip(`ordine non riuscito: ${e.message}`)
+    notes.push({ title: `⚠ ${sym}: ordine non riuscito`, body: `${e.message} · ${modeName(mode)}`, url: acctUrl(mode), tag: `err-${sym}` })
+    return null
   }
   // registrazione dei dati d'entrata (mai bloccante: l'ordine nel Reale è già eseguito)
   try { pos.exchange = { ...(pos.exchange || {}), rec: entryRec({ pos, sig, prep, tm, gate, dayPos, ctx }) } } catch { /* senza registrazione */ }
   const [row] = await insertPos(pos)
   try { env.note(mode, sym, 'aperto', { ...ev, id: row.id, fillPx: pos.entry, fillAt: tm.fillAt }) } catch { /* solo registrazione */ }
   taken.push(row); dayPos.push(row)
-  // Reale: se dopo l'esecuzione lo stop risulta oltre la liquidazione dell'exchange, chiudi subito
-  if (live && stopPastLiq(pos)) {
+  // se dopo l'esecuzione lo stop risulta oltre la liquidazione dell'exchange, chiudi subito
+  if (stopPastLiq(pos)) {
     await closePos({ ...pos, ...row }, pos.entry, 'stop oltre la liquidazione', accounts, notes)
     skip('stop oltre la liquidazione (chiusa subito)')
     return null
@@ -625,7 +583,7 @@ async function immediateCost(sym, c, today, notes, mode = 'live') {
   return row
 }
 
-// Prova e Reale: solo i titoli operabili via API sul loro exchange (stessa lista per tutte e due, vedi server/operable.js)
+// Solo i titoli operabili via API sull'exchange del conto (server/operable.js)
 export const onlyOperable = (list, op) => list.map(a => ({ ...a, s: { ...a.s, symbols: keepOperable(a.s.symbols, op) } }))
 
 // Controllo ogni minuto: segnali dalle candele da 1 minuto chiuse. Le modalità seguite in quel momento dal controllo
@@ -714,16 +672,16 @@ export async function strategyNeeds(info) {
   const out = Object.fromEntries(EX_LIST.map(ex => [ex, []]))
   if (!isTradingDay(today, info.isWeekday)) return out
   const [accRows, openPos] = await Promise.all([
-    q(db().from('wt_accounts').select('mode, enabled, settings')),
-    q(db().from('wt_positions').select('mode, symbol').eq('status', 'open')),
+    q(db().from('wt_accounts').select('mode, enabled, settings').in('mode', ACCOUNT_KEYS)),
+    q(db().from('wt_positions').select('mode, symbol').eq('status', 'open').in('mode', ACCOUNT_KEYS)),
   ])
   const inWindow = nowMin >= OPEN_MIN && nowMin <= ENTRY_UNTIL
-  const dayPos = inWindow ? await q(db().from('wt_positions').select('mode, symbol').eq('day', today)) : []
+  const dayPos = inWindow ? await q(db().from('wt_positions').select('mode, symbol').eq('day', today).in('mode', ACCOUNT_KEYS)) : []
   await Promise.all(EX_LIST.map(async ex => {
     const need = new Set(openPos.filter(p => exOf(p.mode) === ex).map(p => p.symbol))
     out[ex] = [...need]
     if (!inWindow) return
-    const active0 = accRows.filter(a => exOf(a.mode) === ex && a.enabled && (!isLive(a.mode) || liveAllowed(ex))).map(a => ({ mode: a.mode, s: settingsFor(a.mode, a.settings) }))
+    const active0 = accRows.filter(a => exOf(a.mode) === ex && a.enabled && isLive(a.mode) && liveAllowed(ex)).map(a => ({ mode: a.mode, s: settingsFor(a.mode, a.settings) }))
     if (!active0.length) return
     const active = onlyOperable(active0, await operable(Date.now(), ex))
     const [skips, prepRows] = await Promise.all([
@@ -748,7 +706,7 @@ export async function strategyNeeds(info) {
 // skipManage = uscite già fatte in questo minuto: qui solo le entrate.
 // Titoli con posizioni aperte, per exchange: { bitunix: [...], bitget: [...] }
 export async function strategyOpenSymbols() {
-  const rows = await q(db().from('wt_positions').select('mode, symbol').eq('status', 'open'))
+  const rows = await q(db().from('wt_positions').select('mode, symbol').eq('status', 'open').in('mode', ACCOUNT_KEYS))
   return Object.fromEntries(EX_LIST.map(ex => [ex, [...new Set(rows.filter(p => exOf(p.mode) === ex).map(p => p.symbol))]]))
 }
 // series = candele per exchange { bitunix: { SYM: { '1m': [...] } }, bitget: {...} } (una serie sola = Bitunix, come prima).
@@ -760,8 +718,8 @@ export async function runStrategy(series, info, { only = null, skipManage = fals
   if (!isTradingDay(today, info.isWeekday)) return { ...log, skipped: 'borsa chiusa' }
   const byEx = series && EX_LIST.some(ex => ex in series) ? series : { [DEFAULT_EX]: series || {} }
   const [accRows, openPos] = await Promise.all([
-    q(db().from('wt_accounts').select('*')),
-    q(db().from('wt_positions').select('*').eq('status', 'open')),
+    q(db().from('wt_accounts').select('*').in('mode', ACCOUNT_KEYS)),
+    q(db().from('wt_positions').select('*').eq('status', 'open').in('mode', ACCOUNT_KEYS)),
   ])
   const venues = EX_LIST.filter(ex => accRows.some(a => exOf(a.mode) === ex && a.enabled) || openPos.some(p => exOf(p.mode) === ex))
   if (!venues.length) return { ...log, skipped: 'nessuna modalità attiva' }
@@ -807,10 +765,7 @@ async function runVenue(ex, series, info, { only, skipManage }, accRows, openPos
   const lastPrice = {}
   const needTk = openPos.filter(p => !series[p.symbol]?.['1m']?.length).map(p => a.perpOf(p.symbol))
   if (needTk.length) { const t = await a.tickers(needTk); for (const p of openPos) { const x = t[a.perpOf(p.symbol)]; if (x?.last) lastPrice[p.symbol] = x.last } }
-  // slittamento misurato nel Reale di questo exchange per i prezzi della sua Prova (server/pslip.js); senza, 0,05% per ogni tipo
-  const paperKey = acctKey('paper', ex)
-  const pslip = accounts[paperKey] && (accounts[paperKey].enabled || openPos.some(p => p.mode === paperKey)) ? await loadLiveSlip(ex) : null
-  const ctx = { ex, series, today, nowMin: info.minutes, closeMin, accounts, preps, notes, lastPrice, pslip }
+  const ctx = { ex, series, today, nowMin: info.minutes, closeMin, accounts, preps, notes, lastPrice }
 
   if (!skipManage) for (const p of openPos) {
     try { await manage(p, ctx) } catch (e) { (log.errors ||= []).push(`${p.symbol}: ${e.message}`) }
@@ -863,13 +818,13 @@ export async function repairLiveClosed(max = 3) {
   return Object.keys(out).length ? (Object.keys(out).length === 1 && out.bitunix ? out.bitunix : out) : null
 }
 
-// Chiusura manuale dalla pagina Strategia (una posizione o tutte) di un conto (chiave del conto: paper, live, live:bitget…)
+// Chiusura manuale dalla pagina Strategia (una posizione o tutte) di un conto (chiave del conto: live, live:bitget…)
 export async function closeManual(mode, id) {
   let query = db().from('wt_positions').select('*').eq('status', 'open').eq('mode', mode)
   if (id) query = query.eq('id', id)
   const list = await q(query)
   if (!list.length) return { closed: 0 }
-  const accRows = await q(db().from('wt_accounts').select('*'))
+  const accRows = await q(db().from('wt_accounts').select('*').in('mode', ACCOUNT_KEYS))
   const accounts = Object.fromEntries(accRows.map(x => [x.mode, x]))
   const a = adapterOf(mode)
   const t = await a.tickers(list.map(p => a.perpOf(p.symbol)))

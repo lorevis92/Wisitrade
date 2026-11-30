@@ -95,7 +95,7 @@ Il confronto «attuale un minuto dopo» dice una cosa sulla strategia di oggi, a
 
 - **Il guadagno sta tutto nei primi secondi.** Entrando alla soglia dentro il minuto si guadagnano 0,19 punti per trade. Entrando all'apertura del minuto dopo si scende a 0,04. Quasi tutto il guadagno si fa nei secondi subito dopo il superamento della soglia.
 - **Non si recupera con l'azione.** Un ritardo d'entrata di un minuto non si compensa con nessun segnale preso dall'azione.
-- **La velocità del Reale è importante.** Per il Reale contano il controllo veloce che legge il prezzo una volta al secondo, il tempo tra segnale e ordine (oggi circa 1,3 s) e lo slittamento d'entrata vero. Oggi è −0,12% (`docs/be-e-prova-realistica.md`), più vicino al caso 0,08% che a quello 0,05%.
+- **La velocità del Reale è importante.** Per il Reale contano il controllo veloce che legge il prezzo una volta al secondo, il tempo tra segnale e ordine (oggi circa 1,3 s) e lo slittamento d'entrata vero. Oggi è −0,12% (`docs/slittamento-reale.md`), più vicino al caso 0,08% che a quello 0,05%.
 
 ## Come misurarlo d'ora in poi (proposta, non fatta)
 

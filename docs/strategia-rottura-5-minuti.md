@@ -52,7 +52,7 @@ Ricerca. L'app non è cambiata.
 - slittamento in tre casi:
   - 0,05% per lato;
   - 0,08% per lato;
-  - **dal vivo** (`docs/be-e-prova-realistica.md`): entrata alla rottura −0,12%, come l'entrata veloce misurata nel Reale; stop su Bitunix −0,01%; chiusura delle 15:59 −0,14%.
+  - **dal vivo** (`docs/slittamento-reale.md`): entrata alla rottura −0,12%, come l'entrata veloce misurata nel Reale; stop su Bitunix −0,01%; chiusura delle 15:59 −0,14%.
 
 **Varianti provate:**
 - **Base:** entrata da tutti e due i lati.

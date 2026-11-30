@@ -50,13 +50,13 @@ export default function Settings() {
           </button>
         )}
         <label className="toggle" style={{ marginTop: 10 }}>
-          <span>Aperture e chiusure della strategia<div className="note">{hasCode ? 'Una notifica per ogni operazione aperta o chiusa, in Prova e in Reale.' : 'Disponibile dopo aver inserito il codice nella pagina Strategia.'}</div></span>
+          <span>Aperture e chiusure della strategia<div className="note">{hasCode ? 'Una notifica per ogni operazione aperta o chiusa nel Reale.' : 'Disponibile dopo aver inserito il codice nella pagina Strategia.'}</div></span>
           <input type="checkbox" checked={tradeAlerts} disabled={busy || !hasCode} onChange={toggleTrade} />
         </label>
         {msg && <div className="note" style={{ marginTop: 8 }}>{msg}</div>}
       </div>
 
-      <div className="note" style={{ margin: '0 2px 12px' }}>Le notifiche arrivano solo per le operazioni della strategia (aperture, chiusure e avvisi del Reale), in Prova e in Reale. Le preferenze restano salvate solo in questo browser.</div>
+      <div className="note" style={{ margin: '0 2px 12px' }}>Le notifiche arrivano solo per le operazioni della strategia (aperture, chiusure e avvisi del Reale). Le preferenze restano salvate solo in questo browser.</div>
 
       {hasCode && (
         <>

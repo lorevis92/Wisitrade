@@ -25,12 +25,12 @@ export const STRATEGY_DEFAULTS = {
   capitalPct: 100,
   capitalDedicated: 0,    // capitale dedicato: cifra di partenza (cambiandola si riparte da lì)
   maxDayLoss: 10,         // perdita massima giornaliera in % del capitale (0 = spenta): superata, niente nuovi trade fino a domani
-  maxTotalLoss: 30,       // perdita massima totale in % (0 = spenta): superata, la strategia si ferma (Reale/Prova: con capitale dedicato)
+  maxTotalLoss: 30,       // perdita massima totale in % (0 = spenta): superata, la strategia si ferma (Reale: con capitale dedicato)
   brakePct: 0,            // freno di mercato "chiudi tutto": perdita del giorno (chiusi + aperti) in % del capitale; superata, chiude tutto e niente nuovi trade fino a domani (0 = spento)
   entryDelay: 0,          // ritardo d'entrata: nessuna entrata prima di questi minuti dall'apertura (0 = come sempre)
   volIn: 0,               // filtro volume all'entrata: candela chiusa prima del segnale ≥ volIn × volume normale di quel minuto (0 = spento)
   volConfirm: 0,          // conferma volume dopo l'entrata: nei primi N minuti, volume sotto il normale e prezzo tornato all'entrata → chiudi (0 = spenta)
-  onlyBitunix: false,     // Simulazione: solo i titoli operabili oggi via API su Bitunix (Prova e Reale usano sempre e solo quelli)
+  onlyBitunix: false,     // Simulazione: solo i titoli operabili oggi via API su Bitunix (il Reale usa sempre e solo quelli)
   pick: 'list',           // segnali nello stesso minuto con posti insufficienti: list = ordine della lista | move = movimento più forte | volume = più liquido | volat = più volatile
   movePct: 1,             // segnale: movimento dall'apertura (entrata a 1,25 × questo valore)
   sl: 1.5,                // stop loss in unità di volatilità
@@ -39,7 +39,7 @@ export const STRATEGY_DEFAULTS = {
   room: 1,                // spazio minimo dal livello più vicino, in multipli del movimento già fatto
   maxPos: 10,             // posizioni al giorno
   stale: 'run',           // trade fermi dopo 60 min: run | half | close
-  fee: 0.06,              // commissione per lato in % (Prova e Simulazione; nel Reale quella vera di Bitunix)
+  fee: 0.06,              // commissione per lato in % (Simulazione; nel Reale quella vera dell'exchange)
   // Liquidazione (margine isolato) e costi
   liqGuard: true,         // non aprire se lo stop loss è oltre il prezzo di liquidazione (nel Reale sempre attivo)
   mmr: 1,                 // margine di mantenimento in % se Bitunix non lo fornisce per quel perpetual
@@ -146,7 +146,7 @@ export function normalizeSettings(s = {}) {
 
 // Capitale da usare e dimensione di ogni trade a partire dal saldo della piattaforma
 // Impostazioni di un conto: nel Reale, se non è mai stato scelto, il capitale è "dedicato" (default)
-// mode = chiave del conto (paper, live, paper:bitget, live:bitget…): il Reale di ogni exchange parte con il capitale dedicato
+// mode = chiave del conto (live, live:bitget…): il Reale di ogni exchange parte con il capitale dedicato
 export const settingsFor = (mode, raw = {}) => normalizeSettings(String(mode).split(':')[0] === 'live' && !raw?.capitalMode ? { ...raw, capitalMode: 'dedicated' } : raw)
 
 // Capitale da usare. platformBalance = saldo (nel Reale il saldo totale dell'exchange, equity: non il saldo libero,

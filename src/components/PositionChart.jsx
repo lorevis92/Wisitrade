@@ -1,4 +1,4 @@
-// Grafico della giornata di una posizione di Prova o Reale (aperta o chiusa): candele da 1 minuto, entrata e uscita,
+// Grafico della giornata di una posizione del Reale (aperta o chiusa): candele da 1 minuto, entrata e uscita,
 // apertura delle 9:30 e soglia del segnale, stop (iniziale, come si è spostato, finale), livello più vicino, liquidazione.
 // Nel Reale anche prezzo del segnale e prezzo eseguito sull'exchange del conto, con slittamento e ritardo. Le posizioni aperte si
 // aggiornano da sole. Solo lettura: non cambia niente nella logica della strategia.
@@ -30,7 +30,7 @@ function stopPath(p, s, bars, from, to) {
   return { init, path: out }
 }
 
-export default function PositionChart({ id, mode, onClose }) {
+export default function PositionChart({ id, onClose }) {
   const box = useRef(null)
   const range = useRef(null)
   const [data, setData] = useState(null)
@@ -52,10 +52,10 @@ export default function PositionChart({ id, mode, onClose }) {
   const px = open ? (data.price ?? bars?.at(-1)?.c ?? null) : null
   const thr = p ? p.open_price * (1 + (p.move_pct || 0) / 100) : null
   const ex = p?.exchange || {}, slip = ex.slip || {}, tm = ex.timing || {}
-  // conto della posizione: paper/live (Bitunix) o paper:<exchange>/live:<exchange>
+  // conto della posizione: live (Bitunix) o live:<exchange>
   const [pKind, pEx] = String(p?.mode || '').split(':')
   const exName = EXCHANGES[pEx || 'bitunix']?.name || 'Bitunix'
-  const live = mode === 'live' && pKind === 'live'
+  const live = pKind === 'live'
   const half = p?.half_done && p.half_qty > 0 ? p.half_qty : 0
   const upnl = open && px ? p.side * (px - p.entry) * (p.qty - half) + (half ? p.side * (p.half_px - p.entry) * half : 0) : null
   const pnl = open ? upnl : p?.pnl
@@ -132,7 +132,7 @@ export default function PositionChart({ id, mode, onClose }) {
         <div className="row">
           <div>
             <b>{p?.symbol || '…'}</b> {p && <span className={`pill ${p.side > 0 ? 'long' : 'short'}`}>{p.side > 0 ? 'Long' : 'Short'}</span>}
-            {p && <span className="note"> {dayFmt(p.day, { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })} · {mode === 'live' ? 'Reale' : 'Prova'} {exName}{open ? ' · aperta' : ''}</span>}
+            {p && <span className="note"> {dayFmt(p.day, { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })} · Reale {exName}{open ? ' · aperta' : ''}</span>}
           </div>
           <button className="icon-btn" onClick={onClose} aria-label="Chiudi">✕</button>
         </div>
@@ -167,7 +167,7 @@ export default function PositionChart({ id, mode, onClose }) {
         </div>
         <p className="note">
           Candele da 1 minuto del perpetual {exName} ({data?.source && data.source !== 'archivio' ? `da ${data.source}` : 'dall\'archivio'}), dalle 9:00 alle 16:30 di New York, orari in ora locale.
-          La linea arancione è lo stop che segue il prezzo, ricostruito dalle candele con le regole attuali della {mode === 'live' ? 'pagina Reale' : 'Prova'}.
+          La linea arancione è lo stop che segue il prezzo, ricostruito dalle candele con le regole attuali della pagina Reale.
         </p>
       </div>
     </div>

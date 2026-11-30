@@ -3,7 +3,7 @@
 // secondo per ogni exchange acceso (tickers in blocco, in parallelo). Ogni conto decide sui prezzi, sulle aperture delle 9:30 e
 // sulla preparazione del suo exchange (shared/venues.js): appena un titolo supera la soglia (apertura ± 1,25 × movimento)
 // apre il trade con le stesse regole del controllo ogni minuto (accountGate + openSignal in server/strategy.js: spazio dal
-// livello, posti liberi, limiti, posizioni manuali, margine isolato, minimo d'ordine). Vale per Prova e Reale di ogni exchange.
+// livello, posti liberi, limiti, posizioni manuali, margine isolato, minimo d'ordine). Vale per il Reale di ogni exchange.
 // Una chiamata dura al massimo MAX_RUN (limite delle funzioni Vercel Pro: 800 s); cron-job.org ne lancia tre in sequenza
 // (9:29, 9:41 e 9:53 New York). Un blocco in wt_meta (fast:lock) evita due controlli veloci insieme e dice al controllo ogni
 // minuto di non aprire trade nei conti seguiti qui; in più ogni titolo si prenota per conto prima dell'ordine (claimSymbol).
@@ -88,7 +88,7 @@ export async function runFast(deps) {
       log.polls++
       log.firstPollAt ??= tPx; log.lastPollAt = tPx
       if (tPx < openTs) { await sleep(Math.max(0, POLL_MS - (now() - tLoop))); continue }
-      const prepsBy = byEx(state.preps), pslipBy = state.pslipBy || { [DEFAULT_EX]: state.pslip || null }
+      const prepsBy = byEx(state.preps)
       // apertura: primo prezzo letto dalle 9:30:00 sul suo exchange (salvata, così la chiamata successiva usa la stessa)
       const newOpens = new Set()
       for (const a of state.active) {
@@ -122,10 +122,10 @@ export async function runFast(deps) {
         } catch (e) { log.errors.push(`registro soglie: ${e.message}`) }
       }
       for (const ex of exs) { const px = pxOf(ex), pp = (prevPx[ex] ||= {}); for (const sym in px) pp[sym] = { at: tPx, px: px[sym] } }
-      // un contesto e un ambiente per exchange (saldo, limiti, scarti e slittamento della Prova di quell'exchange)
+      // un contesto e un ambiente per exchange (saldo, limiti e scarti di quell'exchange)
       const notes = []
       const ctxs = {}, envs = {}
-      const ctxOf = ex => (ctxs[ex] ||= { ex, today: day.date, nowMin, notes, accounts: state.accounts, braked: state.braked, mindex: state.mindex, pslip: pslipBy[ex] || null })
+      const ctxOf = ex => (ctxs[ex] ||= { ex, today: day.date, nowMin, notes, accounts: state.accounts, braked: state.braked, mindex: state.mindex })
       for (const acc of state.active) {
         if (!modes.includes(acc.mode)) continue
         const s = acc.s, ex = exOf(acc.mode), px = pxOf(ex), ctx = ctxOf(ex), preps = prepsBy[ex] || {}

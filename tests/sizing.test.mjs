@@ -96,7 +96,7 @@ try {
     assert.ok(skips.some(w => /saldo disponibile .* insufficiente/.test(w)), skips.join(', '))
   })
 
-  await test('Prova e Simulazione: la base è il saldo (cambia solo alla chiusura dei trade), non il saldo libero', async () => {
+  await test('Simulazione: la base è il saldo (cambia solo alla chiusura dei trade), non il saldo libero', async () => {
     const s = { capitalMode: 'dedicated', capitalDedicated: 50, marginPct: 10, leverage: 5 }
     assert.deepEqual(sizing(s, 58.94, 50), { capital: 50, margin: 5, notional: 25 })
     assert.deepEqual(sizing(s, 40, 50), { capital: 40, margin: 4, notional: 20 })

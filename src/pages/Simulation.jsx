@@ -1,6 +1,6 @@
 // Scheda Simulazione della pagina Strategia: la strategia Apertura USA sulle candele da 1 minuto archiviate dell'exchange
 // scelto (Bitunix o Bitget, ognuno con il suo archivio, i suoi limiti e i suoi titoli operabili), con lo stesso motore di
-// Prova e Reale (shared/engine.js, eseguito sul server). Impostazioni e risultati separati per exchange; confronto affiancato.
+// Reale (shared/engine.js, eseguito sul server). Impostazioni e risultati separati per exchange; confronto affiancato.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { get, post, postStream, fmtPrice, fmtUsd, fmtSigned } from '../lib/api.js'
 import { load, save } from '../lib/store.js'
@@ -479,7 +479,7 @@ export default function Simulation({ onAuthError }) {
         </div>
         {(live || result) && <SimSphere live={live} result={result} capital={+capital} />}
         {err && <div className="note" style={{ color: 'var(--short)', marginTop: 6 }}>{err}</div>}
-        <p className="note" style={{ marginTop: 8 }}>Stesso motore di Prova e Reale, minuto per minuto, sulle candele da 1 minuto di {X}. Con slittamento, funding e liquidazione (margine isolato, margine di mantenimento e leva massima di {X}): un trade liquidato perde tutto il margine.</p>
+        <p className="note" style={{ marginTop: 8 }}>Stesso motore del Reale, minuto per minuto, sulle candele da 1 minuto di {X}. Con slittamento, funding e liquidazione (margine isolato, margine di mantenimento e leva massima di {X}): un trade liquidato perde tutto il margine.</p>
       </div>
 
       {cmp && <CompareCard c={cmp} />}

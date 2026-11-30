@@ -1,4 +1,4 @@
-// Tooltip delle candele da 1 minuto nei grafici dei trade (Simulazione, Prova, Reale): al passaggio del mouse (o al tocco)
+// Tooltip delle candele da 1 minuto nei grafici dei trade (Simulazione e Reale): al passaggio del mouse (o al tocco)
 // mostra l'ora di New York della candela, con i secondi (da hh:mm:00 a hh:mm:59), e i prezzi della candela.
 import { fmtPrice } from '../lib/api.js'
 

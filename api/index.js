@@ -17,9 +17,9 @@ import { waitUntil } from '@vercel/functions'
 import { fastEntries } from '../server/fast-run.js'
 import { operable, keepOperable, operableView, clearMarks } from '../server/operable.js'
 import { compareDay } from '../server/compare.js'
-import { loadLiveSlip, slipValues, PSLIP_KINDS, PSLIP_DEFAULT, PSLIP_LAST, PSLIP_MIN_N } from '../server/pslip.js'
+import { loadLiveSlip, slipValues, SLIP_KINDS, SLIP_DEFAULT, SLIP_LAST, SLIP_MIN_N } from '../server/slippage.js'
 import { adapter, adapterOf } from '../server/exchanges/index.js'
-import { EXCHANGES, EX_LIST, DEFAULT_EX, ACCOUNT_KEYS, isEx, acctKey, kindOf, exOf, isLive, acctName, exName, exSuffix, prepDay } from '../shared/venues.js'
+import { EX_LIST, DEFAULT_EX, ACCOUNT_KEYS, isEx, liveKey, kindOf, exOf, isAccount, acctName, exName, exSuffix, prepDay } from '../shared/venues.js'
 import { skipKey, brakeKey } from '../server/strategy.js'
 import { cmpKey } from '../server/compare.js'
 
@@ -43,20 +43,19 @@ function dailySummary(closed) {
   return [...days.values()].map(d => ({ ...d, pct: d.capital ? d.pnl / d.capital * 100 : null })).sort((a, b) => (a.day < b.day ? 1 : -1))
 }
 
-// Exchange e tipo dai parametri (?mode=paper|live&ex=bitunix|bitget): chiave del conto (paper, live, paper:bitget…)
+// Exchange dai parametri (?ex=bitunix|bitget): chiave del conto del Reale (live, live:bitget)
 const exParam = v => (isEx(v) ? v : DEFAULT_EX)
-const keyParam = (kind, ex) => acctKey(kind === 'live' ? 'live' : 'paper', exParam(ex))
+const keyParam = ex => liveKey(exParam(ex))
 // SQL da eseguire su Supabase se i conti di un exchange non ci sono ancora (supabase/schema.sql, in fondo)
 const missingAccount = mode => new HttpError(409, `Il conto ${acctName(mode)} non c'è ancora nel database: esegui su Supabase lo SQL "Più exchange" in fondo a supabase/schema.sql.`)
 
 async function strategyView(mode) {
-  const ex = exOf(mode), a = adapter(ex), X = a.name, live = isLive(mode)
+  const ex = exOf(mode), a = adapter(ex), X = a.name
   const acc = await q(db().from('wt_accounts').select('*').eq('mode', mode).maybeSingle())
   if (!acc) return { mode, kind: kindOf(mode), exchange: { id: ex, name: X }, missing: true, why: missingAccount(mode).message }
   const s = settingsFor(mode, acc.settings)
   let platform
-  if (!live) platform = { balance: acc.balance, start: acc.start_balance }
-  else if (!a.hasKeys()) platform = { balance: null, error: `Chiavi API ${X} non configurate su Vercel` }
+  if (!a.hasKeys()) platform = { balance: null, error: `Chiavi API ${X} non configurate su Vercel` }
   else {
     try { const b = await a.account(); platform = { balance: b.equity, available: b.available, margin: b.margin, upnl: b.upnl } }
     catch (e) { platform = { balance: null, error: e.message } }
@@ -77,26 +76,6 @@ async function strategyView(mode) {
     getMeta(`active:${mode}`),
     operableView(s.symbols, ex).catch(e => ({ error: e.message })),
   ])
-  // Prova: differenze dalle impostazioni del Reale dello stesso exchange (capitale escluso), così il confronto Reale–Prova è sugli stessi segnali
-  let vsLive = null
-  const liveKey = acctKey('live', ex), paperKey = acctKey('paper', ex)
-  if (!live) {
-    const liveAcc = await q(db().from('wt_accounts').select('settings').eq('mode', liveKey).maybeSingle())
-    if (liveAcc) {
-      const ls = settingsFor(liveKey, liveAcc.settings)
-      const CAP = new Set(['capitalMode', 'capitalFixed', 'capitalPct', 'capitalDedicated', 'slip', 'funding', 'onlyBitunix'])
-      const diff = Object.keys(ls).filter(k => !CAP.has(k) && JSON.stringify(ls[k]) !== JSON.stringify(s[k]))
-        .map(k => k === 'symbols' ? { key: k, paper: `${s.symbols.length} titoli`, live: `${ls.symbols.length} titoli`, onlyPaper: s.symbols.filter(x => !ls.symbols.includes(x)).length, onlyLive: ls.symbols.filter(x => !s.symbols.includes(x)).length } : { key: k, paper: s[k], live: ls[k] })
-      vsLive = { diff, liveSettings: ls }
-    }
-  }
-  // Prova: slittamento misurato nel Reale dello stesso exchange usato per i suoi prezzi (server/pslip.js)
-  let pslip = null
-  if (!live) {
-    const saved = await loadLiveSlip(ex)
-    const v = slipValues(saved)
-    pslip = { at: saved?.at ?? null, last: PSLIP_LAST, minN: PSLIP_MIN_N, dflt: PSLIP_DEFAULT, list: Object.entries(PSLIP_KINDS).map(([k, label]) => ({ key: k, label, ...v[k] })) }
-  }
   let gp = 0, gl = 0, wins = 0
   for (const p of closed) { if (p.pnl > 0) { gp += p.pnl; wins++ } else gl -= p.pnl || 0 }
   // capitale dedicato: attuale, partenza, risultato dalla partenza e storico delle modifiche
@@ -108,40 +87,37 @@ async function strategyView(mode) {
     halted: cap.halted || null, dayStop: cap.dayStop?.day === n.date ? cap.dayStop : null, dayPnl, history: (cap.history || []).slice().reverse(),
   } : null
   const sizeBase = platform.balance ?? 0 // nel Reale = saldo totale dell'exchange (equity), come in openSignal
-  // slittamento nel Reale: prezzo del segnale e prezzo eseguito sull'exchange, in entrata e in uscita (in % per lato).
+  // slittamento vero per tipo d'entrata e d'uscita (ultimi 30 trade di ogni tipo, ricalcolato ogni sera: server/slippage.js),
+  // per tarare la Simulazione
+  const saved = await loadLiveSlip(ex)
+  const sv = slipValues(saved)
+  const slipByKind = { at: saved?.at ?? null, last: SLIP_LAST, minN: SLIP_MIN_N, dflt: SLIP_DEFAULT, list: Object.entries(SLIP_KINDS).map(([k, label]) => ({ key: k, label, ...sv[k] })) }
+  // slittamento trade per trade: prezzo del segnale e prezzo eseguito sull'exchange, in entrata e in uscita (in % per lato).
   // Segnale = soglia d'entrata (apertura ± 1,25 × movimento) e livello d'uscita (stop, livello che segue, chiusura della candela).
   // Convenzione: negativo = peggio per te. rilevazione = soglia → prezzo letto al segnale (entrata veloce), esecuzione = prezzo letto → eseguito.
-  let slippage = null
-  if (live) {
-    const rows = closed.filter(p => p.exchange?.slip?.fillIn && p.exchange.slip.sigIn).slice(0, 300)
-    const paper = rows.length ? await q(db().from('wt_positions').select('day, symbol, side, entry, exit, pnl, qty, status').eq('mode', paperKey).in('day', [...new Set(rows.map(r => r.day))])) : []
-    const list = rows.map(p => {
-      const x = p.exchange.slip
-      const inPct = p.side * (x.sigIn - x.fillIn) / x.sigIn * 100
-      const outPct = x.fillOut && x.sigOut ? p.side * (x.fillOut - x.sigOut) / x.sigOut * 100 : null
-      const detPct = x.sigPx && x.sigPx !== x.sigIn ? p.side * (x.sigIn - x.sigPx) / x.sigIn * 100 : null
-      const pp = paper.find(z => z.day === p.day && z.symbol === p.symbol && z.side === p.side)
-      const tm = p.exchange.timing || null
-      return {
-        src: tm?.src || null, signalAt: tm?.signalAt ?? null, orderAt: tm?.orderAt ?? null, fillAt: tm?.fillAt ?? null,
-        delay: tm?.fillAt && tm?.signalAt ? (tm.fillAt - tm.signalAt) / 1000 : null, orderDelay: tm?.orderAt && tm?.signalAt ? (tm.orderAt - tm.signalAt) / 1000 : null,
-        id: p.id, day: p.day, symbol: p.symbol, side: p.side, sigIn: x.sigIn, fillIn: x.fillIn, sigOut: x.sigOut ?? null, fillOut: x.fillOut ?? null,
-        inPct, outPct, detPct, sigPx: x.sigPx ?? null, fee: x.fee ?? p.fees, funding: x.funding ?? null, byExchange: !!x.byExchange, pnl: p.pnl, pct: p.pnl / (p.entry * p.qty) * 100,
-        paper: pp ? { entry: pp.entry, exit: pp.exit, pnl: pp.pnl, pct: pp.status === 'closed' && pp.qty ? pp.pnl / (pp.entry * pp.qty) * 100 : null } : null,
-      }
-    })
-    const avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null)
-    const outs = list.filter(r => r.outPct !== null)
-    const both = list.filter(r => r.paper?.pct !== null && r.paper?.pct !== undefined)
-    const dl = list.filter(r => r.delay !== null && r.delay >= 0)
-    slippage = { n: list.length, avgIn: avg(list.map(r => r.inPct)), avgOut: avg(outs.map(r => r.outPct)), nOut: outs.length, list,
-      avgDelay: avg(dl.map(r => r.delay)), nDelay: dl.length, avgDelayFast: avg(dl.filter(r => r.src === 'veloce').map(r => r.delay)), nFast: dl.filter(r => r.src === 'veloce').length,
-      vsPaper: both.length ? { n: both.length, live: avg(both.map(r => r.pct)), paper: avg(both.map(r => r.paper.pct)) } : null }
-  }
+  const rows = closed.filter(p => p.exchange?.slip?.fillIn && p.exchange.slip.sigIn).slice(0, 300)
+  const list = rows.map(p => {
+    const x = p.exchange.slip
+    const inPct = p.side * (x.sigIn - x.fillIn) / x.sigIn * 100
+    const outPct = x.fillOut && x.sigOut ? p.side * (x.fillOut - x.sigOut) / x.sigOut * 100 : null
+    const detPct = x.sigPx && x.sigPx !== x.sigIn ? p.side * (x.sigIn - x.sigPx) / x.sigIn * 100 : null
+    const tm = p.exchange.timing || null
+    return {
+      src: tm?.src || null, signalAt: tm?.signalAt ?? null, orderAt: tm?.orderAt ?? null, fillAt: tm?.fillAt ?? null,
+      delay: tm?.fillAt && tm?.signalAt ? (tm.fillAt - tm.signalAt) / 1000 : null, orderDelay: tm?.orderAt && tm?.signalAt ? (tm.orderAt - tm.signalAt) / 1000 : null,
+      id: p.id, day: p.day, symbol: p.symbol, side: p.side, sigIn: x.sigIn, fillIn: x.fillIn, sigOut: x.sigOut ?? null, fillOut: x.fillOut ?? null,
+      inPct, outPct, detPct, sigPx: x.sigPx ?? null, fee: x.fee ?? p.fees, funding: x.funding ?? null, byExchange: !!x.byExchange, pnl: p.pnl, pct: p.pnl / (p.entry * p.qty) * 100,
+    }
+  })
+  const avg = a => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null)
+  const outs = list.filter(r => r.outPct !== null)
+  const dl = list.filter(r => r.delay !== null && r.delay >= 0)
+  const slippage = { n: list.length, avgIn: avg(list.map(r => r.inPct)), avgOut: avg(outs.map(r => r.outPct)), nOut: outs.length, list,
+    avgDelay: avg(dl.map(r => r.delay)), nDelay: dl.length, avgDelayFast: avg(dl.filter(r => r.src === 'veloce').map(r => r.delay)), nFast: dl.filter(r => r.src === 'veloce').length }
   return {
-    mode, kind: kindOf(mode), exchange: { id: ex, name: X }, enabled: acc.enabled, settings: s, platform, capital, slippage,
-    // titoli scelti non operabili via API sull'exchange (non si tentano: stessa lista per la sua Prova e il suo Reale)
-    operable: apiList, vsLive, pslip,
+    mode, kind: kindOf(mode), exchange: { id: ex, name: X }, enabled: acc.enabled, settings: s, platform, capital, slippage, slipByKind,
+    // titoli scelti non operabili via API sull'exchange (non si tentano)
+    operable: apiList,
     // configurazione attiva: nome (impostazione salvata da cui viene, o "personalizzata") e data dell'ultima modifica
     active: { name: active?.name || (Object.keys(acc.settings || {}).length ? 'personalizzata' : 'default dell\'app'), presetId: active?.presetId ?? null, edited: !!active?.edited, at: active?.at || acc.updated_at || null },
     sizing: sizing(s, sizeBase, s.capitalMode === 'dedicated' ? (cap?.current ?? 0) : undefined),
@@ -158,9 +134,9 @@ async function strategyView(mode) {
   }
 }
 
-// Vista Totale di Prova o Reale: solo il bilancio economico di ogni exchange (risultato, capitale, trade, vincenti, costi) e la somma
-async function totalView(kind) {
-  const keys = EX_LIST.map(ex => acctKey(kind, ex))
+// Vista Totale del Reale: solo il bilancio economico di ogni exchange (risultato, capitale, trade, vincenti, costi) e la somma
+async function totalView() {
+  const keys = EX_LIST.map(ex => liveKey(ex))
   const [accRows, closed, open] = await Promise.all([
     q(db().from('wt_accounts').select('mode, enabled, balance, start_balance, settings').in('mode', keys)),
     q(db().from('wt_positions').select('mode, pnl, fees, funding, day').in('mode', keys).eq('status', 'closed')),
@@ -169,7 +145,7 @@ async function totalView(kind) {
   const n = nyInfo()
   const rows = []
   for (const ex of EX_LIST) {
-    const mode = acctKey(kind, ex), acc = accRows.find(r => r.mode === mode)
+    const mode = liveKey(ex), acc = accRows.find(r => r.mode === mode)
     const mine = closed.filter(p => p.mode === mode)
     const cap = acc ? await getCapital(mode) : null
     const s = acc ? settingsFor(mode, acc.settings) : null
@@ -178,8 +154,8 @@ async function totalView(kind) {
     const funding = mine.reduce((x, p) => x + (p.funding || 0), 0)
     const wins = mine.filter(p => p.pnl > 0).length
     const today = mine.filter(p => p.day === n.date).reduce((x, p) => x + (p.pnl || 0), 0)
-    // capitale: dedicato (se usato) o saldo di prova
-    const capital = s?.capitalMode === 'dedicated' && cap ? { current: cap.current, start: cap.start } : kind === 'paper' && acc ? { current: acc.balance, start: acc.start_balance } : null
+    // capitale dedicato (se usato)
+    const capital = s?.capitalMode === 'dedicated' && cap ? { current: cap.current, start: cap.start } : null
     rows.push({ ex, name: exName(ex), missing: !acc, enabled: !!acc?.enabled, n: mine.length, wins, winPct: mine.length ? wins / mine.length * 100 : null, net, today, fees, funding, costs: fees - Math.min(0, funding), open: open.filter(p => p.mode === mode).length, capital })
   }
   const sum = k => rows.reduce((x, r) => x + (r[k] || 0), 0)
@@ -189,7 +165,7 @@ async function totalView(kind) {
     capital: caps.length ? { current: caps.reduce((x, r) => x + (r.capital.current || 0), 0), start: caps.reduce((x, r) => x + (r.capital.start || 0), 0) } : null,
   }
   total.winPct = total.n ? total.wins / total.n * 100 : null
-  return { kind, rows, total, at: Date.now() }
+  return { kind: 'live', rows, total, at: Date.now() }
 }
 
 // ---------- Simulazione ----------
@@ -204,7 +180,7 @@ async function prepareSim(body, phase = () => {}, onSymbol = null) {
   if (!(capital > 0 && capital < 1e9)) throw new HttpError(400, 'Capitale iniziale non valido')
   const s0 = normalizeSettings(body.settings || {})
   if (!s0.symbols.length) throw new HttpError(400, 'Scegli almeno un titolo')
-  // opzione "Solo titoli operabili" (campo onlyBitunix: lista di oggi dell'exchange simulato, la stessa della sua Prova e del suo Reale)
+  // opzione "Solo titoli operabili" (campo onlyBitunix: lista di oggi dell'exchange simulato, la stessa del suo Reale)
   let s = s0, apiExcluded = []
   if (s0.onlyBitunix) {
     const op = await operable(Date.now(), ex)
@@ -369,22 +345,22 @@ async function route(req, url) {
 
   if (path === '/strategy' && m === 'GET') {
     requireAdmin(req)
-    return strategyView(keyParam(url.searchParams.get('mode'), url.searchParams.get('ex')))
+    return strategyView(keyParam(url.searchParams.get('ex')))
   }
-  // Totale di Prova o Reale: bilancio economico per exchange e sommato (senza elenco dei trade)
+  // Totale del Reale: bilancio economico per exchange e sommato (senza elenco dei trade)
   if (path === '/strategy/total' && m === 'GET') {
     requireAdmin(req)
-    return totalView(url.searchParams.get('mode') === 'live' ? 'live' : 'paper')
+    return totalView()
   }
 
   if (path === '/strategy/settings' && m === 'POST') {
     requireAdmin(req)
-    const mode = keyParam(body.mode, body.ex), ex = exOf(mode)
+    const mode = keyParam(body.ex), ex = exOf(mode)
     if (!(await q(db().from('wt_accounts').select('mode').eq('mode', mode).maybeSingle()))) throw missingAccount(mode)
     const patch = { updated_at: Date.now() }
     if (body.settings) patch.settings = settingsFor(mode, body.settings)
-    // Reale: niente leva più alta della leva massima dell'exchange per i titoli scelti
-    if (isLive(mode) && patch.settings) {
+    // niente leva più alta della leva massima dell'exchange per i titoli scelti
+    if (patch.settings) {
       const lim = await adapter(ex).limits().catch(() => ({}))
       const over = patch.settings.symbols.filter(x => lim[x]?.maxLev && patch.settings.leverage > lim[x].maxLev)
       if (over.length) throw new HttpError(400, `Leva ${patch.settings.leverage}x oltre il massimo di ${exName(ex)} per ${over.map(x => `${x} (${lim[x].maxLev}x)`).join(', ')}`)
@@ -402,21 +378,9 @@ async function route(req, url) {
     return strategyView(mode)
   }
 
-  if (path === '/strategy/reset' && m === 'POST') {
-    requireAdmin(req)
-    const mode = keyParam('paper', body.ex) // solo la Prova di quell'exchange
-    const bal = Number(body.balance)
-    if (!(bal > 0 && bal < 1e9)) throw new HttpError(400, 'Saldo non valido')
-    const open = await q(db().from('wt_positions').select('id').eq('mode', mode).eq('status', 'open'))
-    if (open.length) throw new HttpError(400, 'Chiudi prima le posizioni aperte di prova')
-    await q(db().from('wt_positions').delete().eq('mode', mode))
-    await q(db().from('wt_accounts').update({ balance: bal, start_balance: bal, updated_at: Date.now() }).eq('mode', mode))
-    return strategyView(mode)
-  }
-
   if (path === '/strategy/close' && m === 'POST') {
     requireAdmin(req)
-    const mode = keyParam(body.mode, body.ex)
+    const mode = keyParam(body.ex)
     const r = await closeManual(mode, body.id ? Number(body.id) : null)
     return { ...r, view: await strategyView(mode) }
   }
@@ -425,7 +389,7 @@ async function route(req, url) {
   // (al prossimo segnale si riprova davvero)
   if (path === '/strategy/operable/recheck' && m === 'POST') {
     requireAdmin(req)
-    const mode = keyParam(body.mode, body.ex), ex = exOf(mode)
+    const mode = keyParam(body.ex), ex = exOf(mode)
     await adapter(ex).resetPairs()
     await clearMarks(body.symbol ? String(body.symbol) : null, ex)
     return strategyView(mode)
@@ -484,7 +448,7 @@ async function route(req, url) {
     return { days: dates, symbols: await spreadSummary(dates) }
   }
 
-  // Confronto serale Reale · Prova · Simulazione (server/compare.js, docs/dati-dal-vivo.md). Senza giorno: elenco dei giorni
+  // Confronto serale Reale · Simulazione (server/compare.js, docs/dati-dal-vivo.md). Senza giorno: elenco dei giorni
   // con il riepilogo; con ?day=YYYY-MM-DD il confronto completo trade per trade. POST /strategy/compare/run { day } lo rifà.
   if (path === '/strategy/compare' && m === 'GET') {
     requireAdmin(req)
@@ -495,8 +459,8 @@ async function route(req, url) {
       return (await getMeta(cmpKey(ex, day))) || { day, ex, missing: true }
     }
     // cmp:<giorno> = Bitunix (il giorno comincia con una cifra), cmp:<exchange>:<giorno> = gli altri
-    const rows = await q(db().from('wt_meta').select('key, day:value->day, at:value->at, live:value->modes->live->sim, liveReal:value->modes->live->real, paper:value->modes->paper->sim, paperReal:value->modes->paper->real').like('key', ex === DEFAULT_EX ? 'cmp:2%' : `cmp:${ex}:%`))
-    return { days: rows.map(r => ({ day: r.day, at: r.at, live: r.live ? { sim: r.live, real: r.liveReal } : null, paper: r.paper ? { sim: r.paper, real: r.paperReal } : null })).sort((a, b) => (a.day < b.day ? 1 : -1)) }
+    const rows = await q(db().from('wt_meta').select('key, day:value->day, at:value->at, live:value->modes->live->sim, liveReal:value->modes->live->real').like('key', ex === DEFAULT_EX ? 'cmp:2%' : `cmp:${ex}:%`))
+    return { days: rows.map(r => ({ day: r.day, at: r.at, live: r.live ? { sim: r.live, real: r.liveReal } : null })).sort((a, b) => (a.day < b.day ? 1 : -1)) }
   }
   if (path === '/strategy/compare/run' && m === 'POST') {
     requireAdmin(req)
@@ -504,7 +468,7 @@ async function route(req, url) {
     return compareDay(body.day, { budgetMs: 200000, today: nyInfo().date, ex: exParam(body.ex) })
   }
 
-  // Grafico della giornata di una posizione di Prova o Reale: la posizione, le impostazioni del conto e le candele da 1 minuto
+  // Grafico della giornata di una posizione del Reale: la posizione, le impostazioni del conto e le candele da 1 minuto
   // del suo exchange (Bitunix: dall'archivio, per la giornata in corso o non ancora archiviata da Bitunix; gli altri exchange:
   // dalle loro API), dalle 9:00 alle 16:30 di New York. Solo lettura.
   if (path === '/strategy/day' && m === 'GET') {
@@ -512,7 +476,7 @@ async function route(req, url) {
     const id = Number(url.searchParams.get('id'))
     if (!(id > 0)) throw new HttpError(400, 'Posizione non valida')
     const p = await q(db().from('wt_positions').select('*').eq('id', id).maybeSingle())
-    if (!p) throw new HttpError(404, 'Posizione non trovata')
+    if (!p || !isAccount(p.mode)) throw new HttpError(404, 'Posizione non trovata')
     const acc = await q(db().from('wt_accounts').select('settings').eq('mode', p.mode).maybeSingle())
     const ad = adapterOf(p.mode), perp = ad.perpOf(p.symbol)
     let bars = [], source = 'archivio'
@@ -537,7 +501,7 @@ async function route(req, url) {
     return { symbol: sym, day, bars: await dayBars(sym, day, exParam(url.searchParams.get('ex'))) }
   }
 
-  // ---- Impostazioni salvate (le stesse per Prova, Reale e Simulazione) ----
+  // ---- Impostazioni salvate (le stesse per Reale e Simulazione) ----
   if (path === '/presets' && m === 'GET') {
     requireAdmin(req)
     const rows = await q(db().from('wt_presets').select('*').order('created_at', { ascending: false }))
@@ -550,7 +514,7 @@ async function route(req, url) {
     requireAdmin(req)
     const name = String(body.name || '').trim().slice(0, 60)
     if (!name) throw new HttpError(400, 'Dai un nome alle impostazioni')
-    // stesso nome: si sovrascrive solo con conferma (overwrite). Sovrascrivere non cambia mai Prova o Reale:
+    // stesso nome: si sovrascrive solo con conferma (overwrite). Sovrascrivere non cambia mai il Reale:
     // le loro impostazioni sono una copia, che cambia solo premendo Salva nella loro pagina.
     const same = await q(db().from('wt_presets').select('id').eq('name', name))
     if (same.length && body.overwrite !== true) {

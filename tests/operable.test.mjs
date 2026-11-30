@@ -21,7 +21,7 @@ const SYMS = ['AAPL', 'NVDA', 'AAOI', 'IREN', 'TSM']
 const PRICES = { AAPLUSDT: 200, NVDAUSDT: 180, AAOIUSDT: 40, IRENUSDT: 30, TSMUSDT: 380 }
 const pair = (symbol, api = true) => ({ symbol, basePrecision: 2, minQty: 0.01, quotePrecision: 2, maxLeverage: 50, api })
 
-function setup({ bx = {}, marks = null, clock = T(571, 5), paperOn = true } = {}) {
+function setup({ bx = {}, marks = null, clock = T(571, 5) } = {}) {
   const ex = fakeBitunix({ prices: { ...PRICES }, ...bx })
   ex.clock = () => clock
   globalThis.fetch = ex.fetch
@@ -31,7 +31,6 @@ function setup({ bx = {}, marks = null, clock = T(571, 5), paperOn = true } = {}
   const D = fakeDb({
     wt_accounts: [
       { mode: 'live', enabled: true, balance: 0, start_balance: 0, updated_at: 0, settings },
-      { mode: 'paper', enabled: paperOn, balance: 300, start_balance: 300, updated_at: 0, settings: { ...settings, capitalMode: 'percent' } },
     ],
     wt_prep: SYMS.map(symbol => ({ day: DAY, symbol, data: { ok: true, unit: 2, levels: [], slotVol: {} }, created_at: 0 })),
     wt_meta: [
@@ -79,7 +78,7 @@ try {
     assert.deepEqual(marksOf(D), {})
   })
 
-  await test('stop dentro l\'ordine ignorato e tpsl rifiutato: posizione chiusa subito, titolo segnato "stop", poi escluso da Prova e Reale', async () => {
+  await test('stop dentro l\'ordine ignorato e tpsl rifiutato: posizione chiusa subito, titolo segnato "stop", poi escluso dal Reale', async () => {
     const { ex, D } = setup({ bx: { noTpsl: ['NVDAUSDT'], attachSl: { NVDAUSDT: false } } })
     const { r, ctx } = await openLiveSignal(D, 'NVDA', 180)
     assert.equal(r, null)
@@ -92,7 +91,7 @@ try {
     assert.equal(cost.symbol, 'NVDA'); assert.ok(cost.pnl < 0 && cost.fee > 0, JSON.stringify(cost))
     const cap = D.tables.wt_meta.find(m => m.key === 'capital:live').value
     assert.ok(Math.abs(cap.current - (300 + cost.pnl)) < 1e-9, `capitale ${cap.current}`)
-    assert.ok(!(await activeSyms('live')).includes('NVDA')); assert.ok(!(await activeSyms('paper')).includes('NVDA'))
+    assert.ok(!(await activeSyms('live')).includes('NVDA'))
   })
 
   await test('ordine rifiutato "does not currently support trading via OpenAPI" (come AXTI): nessuna posizione, segnato "ordini", non si ritenta', async () => {
@@ -102,13 +101,12 @@ try {
     assert.equal(ex.positions.length, 0)
     assert.equal(marksOf(D).TSM.kind, 'ordini')
     assert.equal(ctx.notes.length, 1); assert.match(ctx.notes[0].body, new RegExp(`${RECHECK_DAYS} giorni`))
-    assert.ok(!(await activeSyms('live')).includes('TSM')); assert.ok(!(await activeSyms('paper')).includes('TSM'))
+    assert.ok(!(await activeSyms('live')).includes('TSM'))
   })
 
-  await test('coppia con isApiSupported = false (IREN): esclusa da Prova e Reale senza nessuna chiamata a Bitunix', async () => {
+  await test('coppia con isApiSupported = false (IREN): esclusa dal Reale senza nessuna chiamata a Bitunix', async () => {
     const { ex } = setup()
-    const live = await activeSyms('live'), paper = await activeSyms('paper')
-    assert.deepEqual(live, ['AAPL', 'NVDA', 'AAOI', 'TSM']); assert.deepEqual(paper, live)
+    assert.deepEqual(await activeSyms('live'), ['AAPL', 'NVDA', 'AAOI', 'TSM'])
     assert.ok(!ex.calls.some(c => c.body?.symbol === 'IRENUSDT' || c.q?.symbol === 'IRENUSDT'))
   })
 

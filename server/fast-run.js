@@ -6,13 +6,12 @@ import { operable } from './operable.js'
 import { adapter } from './exchanges/index.js'
 import { db, q, getMeta, setMeta } from './db.js'
 import { notifyTrades } from './push.js'
-import { loadLiveSlip } from './pslip.js'
 import { nyInfo } from './session.js'
 import { ASSET_MAP } from '../shared/assets.js'
 import { settingsFor, isTradingDay } from '../shared/opening.js'
 import { nyTs } from '../shared/time.js'
 import { OPEN_MIN } from '../shared/engine.js'
-import { EX_LIST, exOf, isLive, exSuffix, prepDay } from '../shared/venues.js'
+import { EX_LIST, ACCOUNT_KEYS, exOf, exSuffix, prepDay } from '../shared/venues.js'
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 // aperture delle 9:30: wt_meta fast:opens:<giorno> (Bitunix, come prima) o fast:opens:<exchange>:<giorno>
@@ -57,30 +56,29 @@ export const realFastDeps = () => ({
   },
   loadState: async day => {
     const [accRows, dayPos, mindex] = await Promise.all([
-      q(db().from('wt_accounts').select('*')),
-      q(db().from('wt_positions').select('*').eq('day', day)),
+      q(db().from('wt_accounts').select('*').in('mode', ACCOUNT_KEYS)),
+      q(db().from('wt_positions').select('*').eq('day', day).in('mode', ACCOUNT_KEYS)),
       getMeta(`mindex:${day}`),
     ])
     const accounts = Object.fromEntries(accRows.map(a => [a.mode, a]))
     const exs = EX_LIST.filter(ex => accRows.some(a => exOf(a.mode) === ex && a.enabled))
-    const active = [], preps = {}, pslipBy = {}, skips = {}, braked = {}
+    const active = [], preps = {}, skips = {}, braked = {}
     await Promise.all(exs.map(async ex => {
-      // solo i titoli operabili via API su quell'exchange (stessa lista per la sua Prova e il suo Reale)
-      const list = accRows.filter(a => exOf(a.mode) === ex && a.enabled && (!isLive(a.mode) || liveAllowed(ex))).map(a => ({ ...a, s: settingsFor(a.mode, a.settings) }))
-      const [op, prepRows, sk, brake, pslip] = await Promise.all([
+      // conto del Reale di quell'exchange, solo con gli ordini veri permessi, e solo i titoli operabili via API lì
+      const list = accRows.filter(a => exOf(a.mode) === ex && a.enabled && liveAllowed(ex)).map(a => ({ ...a, s: settingsFor(a.mode, a.settings) }))
+      const [op, prepRows, sk, brake] = await Promise.all([
         operable(Date.now(), ex), q(db().from('wt_prep').select('symbol, data').eq('day', prepDay(ex, day))),
-        getMeta(skipKey(ex, day)), getMeta(brakeKey(ex, day)), loadLiveSlip(ex), // slittamento misurato nel Reale di quell'exchange
+        getMeta(skipKey(ex, day)), getMeta(brakeKey(ex, day)),
       ])
       active.push(...onlyOperable(list, op))
       preps[ex] = Object.fromEntries(prepRows.map(r => [r.symbol, r.data]))
-      pslipBy[ex] = pslip || null
       Object.assign(skips, sk || {})
       for (const a of accRows.filter(x => exOf(x.mode) === ex)) braked[a.mode] = !!brake?.[a.mode]
     }))
     // stesso ordine dei conti ogni volta (Bitunix prima)
     active.sort((a, b) => EX_LIST.indexOf(exOf(a.mode)) - EX_LIST.indexOf(exOf(b.mode)) || (a.mode < b.mode ? -1 : 1))
     for (const a of active) skips[a.mode] ||= {}
-    return { accounts, active, dayPos, skips, preps, braked, mindex: mindex || null, pslipBy }
+    return { accounts, active, dayPos, skips, preps, braked, mindex: mindex || null }
   },
   entryEnv, accountGate, openSignal,
   notify: notes => notifyTrades(notes),

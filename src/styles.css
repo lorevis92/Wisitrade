@@ -145,7 +145,7 @@ details > summary::-webkit-details-marker { display: none; }
 .sheet { width: 100%; max-width: 760px; max-height: 92vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--border-hi); border-bottom: 0; border-radius: 10px 10px 0 0; padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); }
 @media (min-width: 720px) { .sheet-bg { align-items: center; } .sheet { border-radius: 10px; border-bottom: 1px solid var(--border-hi); } }
 
-/* Panoramica per mese e per giorno (Simulazione, Prova, Reale) */
+/* Panoramica per mese e per giorno (Simulazione e Reale) */
 .cal { margin-bottom: 12px; }
 .cal-months { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 6px; }
 .cal-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 5px; margin-top: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-deep); }
@@ -166,7 +166,7 @@ details > summary::-webkit-details-marker { display: none; }
 .cal-filter { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-top: 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 3px; font-size: 12px; }
 .range { width: 100%; margin-top: 6px; accent-color: var(--primary); }
 
-/* Sfera dei risultati (Prova, Reale, Simulazione) */
+/* Sfera dei risultati (Reale e Simulazione) */
 .sphere-card { padding: 10px 12px 12px; background: radial-gradient(120% 70% at 50% 0%, #0E1424 0%, var(--surface-deep) 70%); }
 .sphere-card.sim { margin-top: 12px; border: 1px solid var(--border); border-radius: 6px; }
 .sphere-box { display: flex; justify-content: center; }

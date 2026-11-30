@@ -19,16 +19,15 @@ create table if not exists wt_meta (
   value jsonb not null
 );
 
--- Strategia "Apertura USA": un conto per modalità (paper = Prova con capitale fittizio, live = Reale su Bitunix)
+-- Strategia "Apertura USA": un conto del Reale per exchange (live = Bitunix, live:bitget = Bitget, vedi sotto)
 create table if not exists wt_accounts (
   mode text primary key check (mode in ('paper', 'live')),
   enabled boolean not null default false,
   settings jsonb not null default '{}',
-  balance double precision not null default 300,     -- solo Prova: saldo fittizio
+  balance double precision not null default 300,     -- non usato (era il saldo della vecchia Prova)
   start_balance double precision not null default 300,
   updated_at bigint not null default 0
 );
-insert into wt_accounts (mode, enabled, balance, start_balance) values ('paper', true, 300, 300) on conflict (mode) do nothing;
 insert into wt_accounts (mode, enabled, balance, start_balance) values ('live', false, 0, 0) on conflict (mode) do nothing;
 
 -- Preparazione giornaliera per titolo: livelli di ieri e 5 giorni, ATR, volume normale per fascia
@@ -40,7 +39,7 @@ create table if not exists wt_prep (
   primary key (day, symbol)
 );
 
--- Operazioni della strategia (Prova e Reale)
+-- Operazioni della strategia (Reale)
 create table if not exists wt_positions (
   id bigserial primary key,
   mode text not null,
@@ -98,7 +97,7 @@ create table if not exists wt_bars (
 );
 create index if not exists wt_bars_day on wt_bars (day);
 
--- Impostazioni della strategia salvate con un nome (le stesse per Prova, Reale e Simulazione)
+-- Impostazioni della strategia salvate con un nome (le stesse per Reale e Simulazione)
 create table if not exists wt_presets (
   id bigserial primary key,
   name text not null,
@@ -122,10 +121,9 @@ alter table wt_positions add column if not exists half_qty double precision;   -
 alter table wt_positions add column if not exists np_done boolean;             -- controllo "nessun progresso" già fatto
 
 -- ---------- Più exchange per Apertura USA (non distruttivo; server/exchanges/, shared/venues.js) ----------
--- Ogni exchange ha i suoi conti di Prova e Reale. Bitunix resta 'paper' e 'live' (dati di prima invariati);
--- gli altri hanno la chiave '<tipo>:<exchange>'. Il vincolo accetta anche exchange futuri senza rifare lo SQL.
--- Bitget parte spento (enabled = false) sia in Prova sia in Reale.
+-- Ogni exchange ha il suo conto del Reale. Bitunix resta 'live' (dati di prima invariati); gli altri hanno la chiave
+-- 'live:<exchange>'. Il vincolo accetta anche exchange futuri senza rifare lo SQL (e le righe 'paper' della vecchia Prova,
+-- che restano nel database ma non si usano: docs/pulizia-database.md). Bitget parte spento (enabled = false).
 alter table wt_accounts drop constraint if exists wt_accounts_mode_check;
 alter table wt_accounts add constraint wt_accounts_mode_check check (mode ~ '^(paper|live)(:[a-z0-9]+)?$');
-insert into wt_accounts (mode, enabled, balance, start_balance) values ('paper:bitget', false, 300, 300) on conflict (mode) do nothing;
 insert into wt_accounts (mode, enabled, balance, start_balance) values ('live:bitget', false, 0, 0) on conflict (mode) do nothing;
