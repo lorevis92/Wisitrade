@@ -190,8 +190,8 @@ function SimSetup({ r }) {
       <div className="kv" style={{ marginTop: 6 }}><span className="sec">Dimensione dei trade</span>
         <span className="mono">{compound ? `${s.capitalMode === 'dedicated' ? 'capitale dedicato (100% del saldo)' : num(s.capitalPct) + '% del saldo'} · margine ${s.marginPct}% · ${s.leverage}x` : `${num(s.capitalFixed)} USDT fissi · margine ${s.marginPct}% · ${s.leverage}x`}</span></div>
       <div className="note">{compound ? 'Interesse composto: ogni trade si calcola sul saldo del momento, quindi i guadagni fanno crescere i trade successivi.' : 'Senza interesse composto: ogni trade ha la stessa dimensione, qualunque sia il saldo. Su periodi lunghi il risultato in % è più basso che con "% saldo".'}</div>
-      <div className="kv"><span className="sec">Commissione · slittamento · funding</span><span className="mono">{num(s.fee)}% · {r.slipKinds ? `misurato nel Reale (entrata ${num(+r.slipKinds.in_veloce.pct.toFixed(3))}%)` : `${num(s.slip)}%`} · {num(s.funding)}%</span></div>
-      {r.slipKinds && <div className="note">Slittamento per tipo usato: {SLIP_NAMES.map(([k, l]) => `${l} ${num(+r.slipKinds[k].pct.toFixed(3))}%${k === 'freno' && r.slipKinds.freno.step ? ` + ${num(+r.slipKinds.freno.step.toFixed(3))}% per posizione` : ''}${r.slipKinds[k].src === 'vivo' ? '' : ' (predefinito)'}`).join(' · ')}.</div>}
+      <div className="kv"><span className="sec">Commissione · slittamento · funding</span><span className="mono">{num(s.fee)}% · {r.slipKinds ? `misurato nel Reale (entrata ${num(+(r.slipKinds.in_soglia?.src === 'vivo' ? r.slipKinds.in_soglia : r.slipKinds.in_veloce).pct.toFixed(3))}%)` : `${num(s.slip)}%`} · {num(s.funding)}%</span></div>
+      {r.slipKinds && <div className="note">Slittamento per tipo usato: {SLIP_NAMES.filter(([k]) => r.slipKinds[k]).map(([k, l]) => `${l} ${num(+r.slipKinds[k].pct.toFixed(3))}%${k === 'freno' && r.slipKinds.freno.step ? ` + ${num(+r.slipKinds.freno.step.toFixed(3))}% per posizione` : ''}${r.slipKinds[k].src === 'vivo' ? '' : ' (predefinito)'}`).join(' · ')}.</div>}
       {s.posMode === 'open' && <div className="kv"><span className="sec">Posizioni</span><span className="mono">al massimo {s.maxOpen} aperte insieme · margine = capitale / {s.maxOpen}</span></div>}
     </div>
   )
@@ -312,7 +312,7 @@ function Results({ r, onTrade }) {
 // partenza se le regole del Reale non si possono leggere: valori del codice con il freno all'8% come nel Reale
 const SIM_DEFAULTS = { ...STRATEGY_DEFAULTS, brakePct: 8, onlyBitunix: true }
 // nomi dei tipi di slittamento misurati nel Reale (server/slippage.js)
-const SLIP_NAMES = [['in_veloce', 'entrata'], ['candela', 'uscite a candela chiusa'], ['segue', 'stop e stop che segue'], ['chiusura', '15:59'], ['freno', 'freno']]
+const SLIP_NAMES = [['in_soglia', 'entrata dalla soglia'], ['candela', 'uscite a candela chiusa'], ['segue', 'stop e stop che segue'], ['chiusura', '15:59'], ['freno', 'freno']]
 // regole e titoli del Reale dell'exchange per la Simulazione: stesse regole, solo i titoli attivi oggi operabili, capitale
 // della Simulazione (% del saldo), slittamento misurato
 async function liveRulesFor(ex) {

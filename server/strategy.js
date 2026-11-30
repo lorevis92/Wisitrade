@@ -155,6 +155,8 @@ async function closePos(p, exit, reason, accounts, notes, { liq = false, level =
     funding = real.funding
     const gross = pnlOf(p, exit, 0, { liq }).gross // comprende la metà già chiusa con "Metà subito"
     pnl = gross - fees + (funding || 0)
+    // risultato netto dell'exchange, se lo dà esatto (Bitget): i prezzi medi che restituisce sono arrotondati
+    if (Number.isFinite(real.net)) pnl = real.net
   }
   // prezzi del segnale e prezzi eseguiti sull'exchange, commissioni vere (slittamento per lato)
   let exchange = p.exchange ? {
@@ -807,7 +809,7 @@ export async function repairLiveClosed(max = 3) {
       if (!h?.closePrice) { await updatePos(p.id, { exchange: { ...p.exchange, slip } }); continue }
       const fees = h.fee !== null ? Math.abs(h.fee) : p.fees
       const gross = pnlOf({ ...p }, h.closePrice, 0, {}).gross
-      const pnl = gross - fees + (h.funding || 0)
+      const pnl = Number.isFinite(h.net) ? h.net : gross - fees + (h.funding || 0)
       await updatePos(p.id, { exit: h.closePrice, fees, pnl, ...(h.funding !== null ? { funding: h.funding } : {}), exchange: { ...p.exchange, slip: { ...slip, fillOut: h.closePrice, fee: h.fee, funding: h.funding } } })
       const s = settingsFor(mode, (await q(db().from('wt_accounts').select('settings').eq('mode', mode).single())).settings)
       if (s.capitalMode === 'dedicated' && Number.isFinite(pnl - (p.pnl || 0))) await applyTrade(mode, pnl - (p.pnl || 0), { count: false })

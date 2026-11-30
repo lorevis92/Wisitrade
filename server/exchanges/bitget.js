@@ -345,7 +345,9 @@ export async function positionHistory(perp, positionId) {
   const p = cTime ? list.slice().sort((a, b) => Math.abs(ct(a) - cTime) - Math.abs(ct(b) - cTime)).find(x => Math.abs(ct(x) - cTime) < 5 * MIN) : list[0]
   if (!p) return null
   const fee = n(p.openFee) !== null || n(p.closeFee) !== null ? -(Math.abs(n(p.openFee) || 0) + Math.abs(n(p.closeFee) || 0)) : null
-  return { closePrice: n(p.closeAvgPrice), fee, funding: n(p.totalFunding), realizedPNL: n(p.netProfit), liqQty: null, liqPrice: null, raw: { ...p, entryPrice: p.openAvgPrice, closePrice: p.closeAvgPrice, maxQty: p.openTotalPos, realizedPNL: p.netProfit, funding: p.totalFunding, fee, ctime: ct(p), mtime: +(p.utime ?? p.uTime) } }
+  // net = profitto netto calcolato da Bitget (esatto): i prezzi medi d'entrata e d'uscita sono arrotondati al passo di prezzo
+  // quando l'ordine è eseguito in più pezzi, quindi il risultato del trade si prende da qui (closePos, repairLiveClosed)
+  return { closePrice: n(p.closeAvgPrice), fee, funding: n(p.totalFunding), realizedPNL: n(p.netProfit), net: n(p.netProfit), liqQty: null, liqPrice: null, raw: { ...p, entryPrice: p.openAvgPrice, closePrice: p.closeAvgPrice, maxQty: p.openTotalPos, realizedPNL: p.netProfit, funding: p.totalFunding, fee, ctime: ct(p), mtime: +(p.utime ?? p.uTime) } }
 }
 // Esecuzioni del titolo in un intervallo (confronto serale)
 export async function historyTrades(perp, { startTime, endTime } = {}) {

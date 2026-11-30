@@ -264,8 +264,11 @@ function storyPath(path) {
 // story = true registra anche, solo per l'animazione della Simulazione, l'andamento di ogni posizione aperta (tr.path, tr.kmin)
 // e i segnali rimasti fuori di ogni giorno (riga del giorno .skipped): non cambia nessuna regola né nessun risultato.
 // slipBy (facoltativo): slittamento per lato in % per singolo titolo, al posto di s.slip (per le analisi, es. dallo spread misurato)
-// slipKinds (facoltativo): slittamento misurato nel Reale per tipo, in % ({ in_veloce, candela, segue, chiusura, freno: { pct, step } }):
-// entrata = in_veloce; uscite secondo il motivo (exitSlipKind); freno = pct + step × posizione chiusa prima. Al posto di s.slip.
+// slipKinds (facoltativo): slittamento misurato nel Reale per tipo, in % ({ in_soglia, in_veloce, candela, segue, chiusura, freno: { pct, step } }):
+// entrata = in_soglia (dalla soglia del segnale; in_veloce se non ci sono abbastanza trade); uscite secondo il motivo (exitSlipKind); freno = pct + step × posizione chiusa prima. Al posto di s.slip.
+// impact (facoltativo, analisi): (titolo, valore dell'ordine in USDT) → slittamento in più per lato in %, che cresce con la
+// dimensione dell'ordine (docs/capitale-e-liquidita.md); si aggiunge a entrata e uscite (non alla liquidazione).
+// maxNotional (facoltativo, analisi): { SYM: USDT } tetto al valore di un ordine per titolo (margine ridotto di conseguenza).
 // s.posMode = 'open' (solo Simulazione): al massimo s.maxOpen posizioni aperte insieme, margine per trade = capitale / maxOpen;
 // un posto che si libera si riusa per i segnali che arrivano dopo, sempre dentro la finestra d'entrata (il limite al giorno non conta).
 // minOrder (facoltativo): { SYM: { minQty, minNotional, basePrecision } } dell'exchange simulato: come nel Reale (server/live.js
@@ -279,11 +282,13 @@ export function runSimulation(days, s, opts) {
 // del giorno e i trade chiusi quel giorno; prima, durante la preparazione delle candele, { prep (0–1), day };
 // alla fine restituisce (return) lo stesso risultato di runSimulation.
 // Serve alla Simulazione in streaming (la sfera si muove mentre il calcolo gira): le regole e i risultati non cambiano.
-export function* simulationSteps(days, s, { from, to, capital, limits = {}, mindex = {}, cache = null, analysis = true, slipBy = null, story = false, minOrder = null, slipKinds = null }) {
+export function* simulationSteps(days, s, { from, to, capital, limits = {}, mindex = {}, cache = null, analysis = true, slipBy = null, story = false, minOrder = null, slipKinds = null, impact = null, maxNotional = null }) {
   const slip0 = (s.slip || 0) / 100
   const slipOf = sym => (slipBy && slipBy[sym] !== undefined ? slipBy[sym] / 100 : slip0)
   const kPct = k => { const v = slipKinds?.[k]; return (typeof v === 'object' ? v?.pct : v) || 0 }
-  const inSlip = sym => (slipKinds ? kPct('in_veloce') / 100 : slipOf(sym))
+  // entrata alla soglia: si usa lo slittamento misurato dalla soglia (rilevazione + esecuzione), se ci sono abbastanza trade
+  const inKind = slipKinds?.in_soglia && slipKinds.in_soglia.src === 'vivo' ? 'in_soglia' : 'in_veloce'
+  const inSlip = sym => (slipKinds ? kPct(inKind) / 100 : slipOf(sym))
   const outSlip = (sym, reason, rank = 0) => {
     if (!slipKinds) return slipOf(sym)
     const k = exitSlipKind(reason)
@@ -390,7 +395,7 @@ export function* simulationSteps(days, s, { from, to, capital, limits = {}, mind
     const dayTrades = []
     const close = (pos, raw, reason, at, liq = false, rank = 0) => {
       // uscita a mercato: slittamento contro di te (non con la liquidazione, che chiude l'exchange)
-      const exit = liq ? raw : raw * (1 - pos.side * outSlip(pos.symbol, reason, rank))
+      const exit = liq ? raw : raw * (1 - pos.side * (outSlip(pos.symbol, reason, rank) + (impact ? impact(pos.symbol, pos.qty * raw) / 100 : 0)))
       const slipCost = pos.slipIn + Math.abs(raw - exit) * pos.qty
       const P = (limits[pos.symbol]?.fundingH || 8) * 3600000
       const nF = Math.max(0, Math.ceil(at / P) - Math.ceil(pos.opened_at / P)) // orari del funding con la posizione aperta
@@ -471,10 +476,13 @@ export function* simulationSteps(days, s, { from, to, capital, limits = {}, mind
         } else if (rule.maxPos > 0 && taken >= rule.maxPos) { skips['limite posizioni al giorno'] = (skips['limite posizioni al giorno'] || 0) + 1; noteSkip(sym, sig, 'limite posizioni al giorno'); continue }
         const size0 = sizing(s, balance)
         // posizioni aperte insieme: margine = capitale / N (tutto il capitale diviso in N parti uguali)
-        const size = openMode ? { capital: size0.capital, margin: size0.capital / maxOpen, notional: size0.capital / maxOpen * s.leverage } : size0
+        let size = openMode ? { capital: size0.capital, margin: size0.capital / maxOpen, notional: size0.capital / maxOpen * s.leverage } : size0
+        // tetto al valore dell'ordine per titolo (analisi): oltre, il trade si fa più piccolo
+        const capN = maxNotional?.[sym]
+        if (capN > 0 && size.notional > capN) size = { ...size, margin: capN / s.leverage, notional: capN }
         if (!(size.margin >= 1)) { skips['capitale insufficiente'] = (skips['capitale insufficiente'] || 0) + 1; noteSkip(sym, sig, 'capitale insufficiente'); continue }
         // entrata a mercato: slittamento contro di te; lo stop si calcola dal prezzo eseguito, come nel Reale
-        const fill = sig.entry * (1 + sig.side * inSlip(sym))
+        const fill = sig.entry * (1 + sig.side * (inSlip(sym) + (impact ? impact(sym, size.notional) / 100 : 0)))
         const mo = minOrder?.[sym]
         if (mo) {
           const f = 10 ** (mo.basePrecision ?? 8), q = Math.floor(size.notional / fill * f + 1e-9) / f

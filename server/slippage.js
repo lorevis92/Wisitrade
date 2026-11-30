@@ -13,6 +13,7 @@ export const SLIP_MIN_N = 5
 export const SLIP_LAST = 30
 export const SLIP_KINDS = {
   in_veloce: 'entrata veloce', in_minuto: 'entrata al minuto',
+  in_soglia: 'entrata veloce dalla soglia del segnale (usata dalla Simulazione, che entra alla soglia)',
   candela: 'uscite a candela chiusa (nessuna conferma, resistenza, nessun progresso…)', segue: 'stop che segue e protezione del guadagno',
   chiusura: 'chiusura delle 15:59', freno: 'freno di mercato',
 }
@@ -55,7 +56,7 @@ export function measureSlip(rows) {
     if (xs.length < SLIP_MIN_N) return { ...out[k], n: xs.length }
     return { pct: r4(Math.max(0, xs.reduce((a, b) => a + b, 0) / xs.length)), n: xs.length, src: 'vivo' }
   }
-  const ins = { veloce: [], minuto: [] }
+  const ins = { veloce: [], minuto: [], soglia: [] }
   const exits = { candela: [], segue: [], chiusura: [] }
   const brake = [] // [rank, costo, closed_at]
   const brakeDays = {}
@@ -64,6 +65,8 @@ export function measureSlip(rows) {
     if (!x) continue
     const src = p.exchange?.timing?.src
     if (x.sigPx > 0 && x.fillIn > 0 && ins[src]) ins[src].push(p.side * (x.fillIn - x.sigPx) / x.sigPx * 100)
+    // dalla soglia del segnale (rilevazione + esecuzione): è il costo d'entrata per chi entra alla soglia, come la Simulazione
+    if (src === 'veloce' && x.sigIn > 0 && x.fillIn > 0) ins.soglia.push(p.side * (x.fillIn - x.sigIn) / x.sigIn * 100)
     const k = liveExitKind(p)
     if (!k || !(x.fillOut > 0)) continue
     const fin = (p.exchange?.rec?.exits || []).filter(e => e.kind !== 'metà').at(-1)
@@ -75,6 +78,7 @@ export function measureSlip(rows) {
   }
   out.in_veloce = take('in_veloce', ins.veloce)
   out.in_minuto = take('in_minuto', ins.minuto)
+  out.in_soglia = take('in_soglia', ins.soglia)
   for (const k of Object.keys(exits)) out[k] = take(k, exits[k])
   // freno: ordine di chiusura dentro lo stesso giorno (rank registrato, altrimenti dall'ora di chiusura)
   for (const list of Object.values(brakeDays)) {

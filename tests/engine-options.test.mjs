@@ -99,6 +99,37 @@ await test('Bitget: storico delle posizioni chiuse riconosciuto con il campo `ct
   } finally { globalThis.fetch = realFetch }
 })
 
+await test('slittamento dalla soglia (in_soglia) usato per le entrate se misurato; impatto e tetto per ordine (solo analisi)', async () => {
+  const { days, last } = makeDays(['NVDA'])
+  const s = normalizeSettings({ symbols: ['NVDA'], room: 0, capitalMode: 'fixed', capitalFixed: 100, marginPct: 10, leverage: 5, slip: 0, brakePct: 0, maxDayLoss: 0 })
+  const base = runSimulation(days, s, { from: last, to: last, capital: 300, analysis: false })
+  const kinds = { in_soglia: { pct: 0.6, src: 'vivo' }, in_veloce: { pct: 0.2 }, candela: { pct: 0 }, segue: { pct: 0 }, chiusura: { pct: 0 }, freno: { pct: 0 } }
+  near(runSimulation(days, s, { from: last, to: last, capital: 300, analysis: false, slipKinds: kinds }).trades[0].entry, base.trades[0].entry * 1.006)
+  near(runSimulation(days, s, { from: last, to: last, capital: 300, analysis: false, slipKinds: { ...kinds, in_soglia: { pct: 0.6, src: 'predefinito' } } }).trades[0].entry, base.trades[0].entry * 1.002)
+  // impatto: +0,1% per lato sull'entrata; tetto: valore dell'ordine al massimo 20 USDT (era 50)
+  const imp = runSimulation(days, s, { from: last, to: last, capital: 300, analysis: false, impact: () => 0.1 })
+  near(imp.trades[0].entry, base.trades[0].entry * 1.001)
+  const capd = runSimulation(days, s, { from: last, to: last, capital: 300, analysis: false, maxNotional: { NVDA: 20 } })
+  near(capd.trades[0].margin, 4); assert.ok(capd.trades[0].entry * capd.trades[0].qty <= 20 + 1e-6)
+})
+
+await test('Bitget: risultato del trade = profitto netto di Bitget (net), anche con prezzi medi arrotondati', async () => {
+  const realFetch = globalThis.fetch
+  const cTime = 1795789821244
+  globalThis.fetch = async url => {
+    const u = new URL(String(url))
+    if (u.pathname.endsWith('/position/history-position')) return new Response(JSON.stringify({ code: '00000', data: { list: [
+      { symbol: 'DJTUSDT', holdSide: 'long', ctime: String(cTime), closeAvgPrice: '3.404', openAvgPrice: '3.36', openFee: '-0.0173', closeFee: '-0.0173', totalFunding: '0', netProfit: '-0.06183433', pnl: '-0.0272', openTotalPos: '1' },
+    ] } }), { status: 200 })
+    return new Response(JSON.stringify({ code: '404' }), { status: 404 })
+  }
+  try {
+    const { bitget } = await import('../server/exchanges/bitget.js')
+    const h = await bitget.positionHistory('DJTUSDT', `DJTUSDT|long|${cTime}`)
+    assert.equal(h.net, -0.06183433); assert.equal(h.closePrice, 3.404)
+  } finally { globalThis.fetch = realFetch }
+})
+
 for (const [k, n] of results) console.log(`${k.padEnd(7)} ${n}`)
 const bad = results.filter(r => r[0] !== 'OK').length
 console.log(`\n${results.length - bad} prove superate${bad ? `, ${bad} fallite` : ''}`)

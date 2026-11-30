@@ -25,11 +25,11 @@ Codice: `server/slippage.js`, calcolo serale in `server/compare.js`. Prove: `nod
 
 La Simulazione li usa al posto dello slittamento fisso, con l'interruttore «Slittamento misurato nel Reale X» acceso di default:
 
-- entrata = entrata veloce;
+- entrata = entrata veloce **dalla soglia del segnale** (`in_soglia`, rilevazione + esecuzione: 0,180% Bitunix, 0,613% Bitget al 30/11), perché la Simulazione entra alla soglia; con meno di 5 trade, entrata dal prezzo letto;
 - uscite secondo il motivo (candela, segue per stop e stop che segue, chiusura);
 - freno = base + passo × posizione.
 
-Limite: la Simulazione entra alla soglia, quindi il pezzo soglia → prezzo letto non è contato.
+Verifica sugli stessi giorni del Reale: Bitget +12,43 simulati contro +12,40 veri; Bitunix +11,95 contro +15,31 (un po' prudente). Slittamento per titolo, impatto della dimensione degli ordini e capitale più alto: docs/capitale-e-liquidita.md.
 
 Su Bitget le uscite si misurano dal 30/11/2026, quando è stato corretto lo storico delle posizioni (campo `ctime`) e ricalcolati i trade passati (docs/regole-strategia.md).
 
