@@ -323,6 +323,8 @@ Verificato che le impostazioni risultanti sono identiche a prima.
 
 ## Simulazione: N posizioni aperte insieme contro la regola attuale
 
+> **Aggiornamento dell'1/12:** su finestre lunghe (Bitunix da marzo 2026, Bitget da novembre 2025) le posizioni aperte insieme (5, 8, 10) **non migliorano** la regola dei 10 trade al giorno: su Bitunix 8 e 10 fanno peggio, su Bitget molto peggio. Il risultato di N = 8 qui sotto, su un mese solo, era dentro il rumore. Dettagli in docs/analisi-30-novembre.md, sezione 4.
+
 **Condizioni:**
 - 27/10 – 27/11/2026, 23 giorni di borsa.
 - Archivio di ogni exchange, regole del Reale di quell'exchange (titoli operabili: 32 Bitunix, 111 Bitget), freno 8%.
