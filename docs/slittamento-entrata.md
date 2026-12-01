@@ -351,3 +351,24 @@ Ritardo e impatto, poi, sono più alti su Bitget anche per la liquidità: un lib
 - **Scambi di Bitget:** `GET https://api.bitget.com/api/v2/mix/market/fills-history?symbol=…&productType=USDT-FUTURES&startTime=…&endTime=…&limit=1000` (pubblico).
 - **Liquidità e libro:** docs/capitale-e-liquidita.md.
 - **Simulazioni:** copia del motore con l'ordine limite e lo slittamento d'entrata per titolo, solo nella cartella di lavoro.
+
+<!-- misura:inizio -->
+
+## Misura dopo gli ordini in parallelo
+
+Aggiornata il 2026-12-01 con `node scripts/misura-entrate.mjs` (docs/entrata-parallela.md). «Prima» = giorni fino al 2026-12-02 escluso, «dopo» = dal 2026-12-02. Solo entrate del controllo veloce. Valori: media · mediana.
+
+| Exchange | Periodo | Giorni | Entrate | Costo dalla soglia | Soglia → letto | Letto → eseguito | Lettura precedente → lettura (s) | Lettura → invio (s) | Invio → riempimento (s) | Ordini già in volo |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Bitunix | prima | 15 | 144 | 0,145% · 0,092% | 0,128% · 0,059% | 0,016% · 0,024% | 3,42 · 1,09 | 1,06 · 0,56 | 0,53 · 0,51 | — |
+| Bitunix | dopo | 0 | 0 | — | — | — | — | — | — | — |
+| Bitget | prima | 8 | 80 | 0,581% · 0,556% | 0,343% · 0,282% | 0,239% · 0,217% | 6,00 · 5,33 | 5,08 · 3,30 | 1,05 · 1,00 | — |
+| Bitget | dopo | 0 | 0 | — | — | — | — | — | — | — |
+
+⚠ = meno di 20 entrate: troppo poche per confrontare.
+
+**Intervallo tra due letture dei prezzi nella finestra d'entrata** (ogni chiamata del controllo veloce, dal 2/12):
+
+Ancora nessuna chiamata registrata con gli ordini in parallelo. Prima: mediana 1,09 s su Bitunix e 5,33 s su Bitget al momento del segnale (sezione 1).
+
+<!-- misura:fine -->

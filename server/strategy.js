@@ -419,10 +419,18 @@ export async function entryEnv(ctx, ex = ctx.ex || DEFAULT_EX) {
   env.events = []
   env.skip = (mode, sym, why, ev = null) => { (env.skips[mode] ||= {})[sym] = why; env.changed = true; env.events.push({ mode, sym, kind: 'scartato', why, seenAt: Date.now(), ...(ev || {}) }) }
   env.note = (mode, sym, kind, ev = null) => { env.events.push({ mode, sym, kind, seenAt: Date.now(), ...(ev || {}) }) }
-  env.save = async () => {
-    if (env.changed) { await setMeta(env.skipKey, env.skips); env.changed = false }
+  // salvataggi uno dopo l'altro (con gli ordini in parallelo uno scarto può arrivare mentre un salvataggio è in corso)
+  let saving = Promise.resolve()
+  const saveNow = async () => {
+    if (env.changed) { env.changed = false; await setMeta(env.skipKey, env.skips) }
     if (env.events.length) { const ev = env.events; env.events = []; await saveEvents(today, ev).catch(() => {}) }
   }
+  env.save = () => (saving = saving.then(saveNow, saveNow))
+  // segnali rimandati perché il posto o il margine sono presi da un ordine ancora in volo (si riprovano al giro dopo)
+  env.waiting = new Set()
+  env.wait = (mode, sym) => env.waiting.add(`${mode}|${sym}`)
+  // posti e margine prenotati dagli ordini partiti con questo ambiente (docs/entrata-parallela.md)
+  env.book = {}
   return env
 }
 
@@ -493,7 +501,7 @@ export async function openSignal(env, ctx, gate, dayPos, { sym, sig, prep, price
   // la base è il saldo TOTALE dell'exchange (equity), anche con il capitale dedicato: ogni trade ha lo stesso margine
   // (la % scelta del capitale dedicato), qualunque sia il numero di posizioni già aperte. Il saldo libero serve solo come
   // protezione qui sotto (il margine del singolo trade deve starci).
-  if (env.liveBalance === null) env.liveBalance = await a.account().catch(() => null)
+  if (env.liveBalance === null) env.liveBalance = await (env.balanceP ||= a.account().catch(() => null))
   const base = env.liveBalance?.equity ?? 0
   const { capital, margin, notional } = sizing(s, base, ded ? ded.current : undefined)
   if (!(margin >= 1)) { skip('capitale insufficiente'); return null }
@@ -505,64 +513,89 @@ export async function openSignal(env, ctx, gate, dayPos, { sym, sig, prep, price
   let pos = newPosition({ mode, day: today, symbol: sym, sig, s, prep, size: { capital, margin, notional }, risk })
   // stop loss oltre il prezzo di liquidazione: non si apre mai
   if (liqBlocks(pos)) { skip('stop oltre la liquidazione'); return null }
-  // prenotazione del titolo: se un altro controllo l'ha già preso (o lo sta aprendo) non si fa niente
-  if (!(await claimSymbol(mode, today, sym, timing?.src || 'minuto'))) { env.note(mode, sym, 'già preso da un altro controllo', ev); return null }
-  // level = soglia in cui scatta il segnale (minuto: è il prezzo d'entrata del segnale; veloce: apertura ± soglia)
-  const tm = { src: timing?.src || 'minuto', signalAt: timing?.signalAt ?? now, sigPx: timing?.sigPx ?? sig.entry, level: timing?.level ?? sig.entry }
-  const pair = await pairFor(ex, sym)
-  if (!pair) { skip(`perpetual non disponibile su ${X}`); return null }
-  if (env.liveIds === null) env.liveIds = await ourLiveIds(mode)
+  // posti e margine (docs/entrata-parallela.md): controllati e prenotati senza attese in mezzo, quindi ordini in parallelo
+  // non superano mai il massimo di posizioni né il saldo libero. Con un ordine in volo che tiene il posto o il margine il
+  // segnale si rimanda (env.wait): se quell'ordine fallisce, il posto si libera, come oggi con gli ordini uno dopo l'altro.
+  const bk = (env.book[mode] ||= { syms: new Set(), fly: new Set(), opened: 0, flying: 0 })
+  const used = new Set([...taken.map(p => p.symbol), ...bk.syms])
+  if (used.has(sym)) return null
+  if (rule.maxPos > 0 && used.size >= rule.maxPos) {
+    if (used.size - bk.fly.size < rule.maxPos) { env.wait(mode, sym); return null }
+    skip('limite posizioni al giorno'); return null
+  }
+  if (env.liveBalance) {
+    const free = env.liveBalance.available - bk.opened
+    if (margin > free) { skip(`saldo disponibile su ${X} insufficiente`); return null }
+    if (margin > free - bk.flying) { env.wait(mode, sym); return null }
+  }
+  bk.syms.add(sym); bk.fly.add(sym); bk.flying += margin
+  let placed = false
   try {
-    tm.orderAt = Date.now()
-    const r = await openLiveSafe(a.api, { perp: a.perpOf(sym), pair, side, notional, price, leverage: s.leverage, stopDist: s.sl * unit, ourIds: env.liveIds, clientId: `${a.clientPrefix}${Date.now()}${sym}`.slice(0, 32) })
-    if (r.unidentified) {
-      skip(`ordine inviato ma posizione non riconosciuta (${r.why}): da controllare`)
-      notes.push({ title: `⚠ ${sym}: controlla ${X}`, body: `Ordine ${r.orderId || ''} inviato ma la posizione non è riconoscibile con certezza (${r.why}). La strategia non la gestisce: controllala e chiudila a mano. ${modeName(mode)}`, url: acctUrl(mode), tag: `err-${sym}` })
+    // prenotazione del titolo: se un altro controllo l'ha già preso (o lo sta aprendo) non si fa niente
+    if (!(await claimSymbol(mode, today, sym, timing?.src || 'minuto'))) { env.note(mode, sym, 'già preso da un altro controllo', ev); return null }
+    // level = soglia in cui scatta il segnale (minuto: è il prezzo d'entrata del segnale; veloce: apertura ± soglia)
+    const { src: _s, signalAt: _a, sigPx: _p, level: _l, ...more } = timing || {}
+    const tm = { src: timing?.src || 'minuto', signalAt: timing?.signalAt ?? now, sigPx: timing?.sigPx ?? sig.entry, level: timing?.level ?? sig.entry, ...more }
+    const pair = await pairFor(ex, sym)
+    if (!pair) { skip(`perpetual non disponibile su ${X}`); return null }
+    if (env.liveIds === null) env.liveIds = await (env.idsP ||= ourLiveIds(mode))
+    try {
+      tm.orderAt = Date.now()
+      const r = await openLiveSafe(a.api, { perp: a.perpOf(sym), pair, side, notional, price, leverage: s.leverage, stopDist: s.sl * unit, ourIds: env.liveIds, clientId: `${a.clientPrefix}${Date.now()}${sym}`.slice(0, 32) })
+      if (r.unidentified) {
+        placed = true // margine considerato impegnato: la posizione può esistere
+        skip(`ordine inviato ma posizione non riconosciuta (${r.why}): da controllare`)
+        notes.push({ title: `⚠ ${sym}: controlla ${X}`, body: `Ordine ${r.orderId || ''} inviato ma la posizione non è riconoscibile con certezza (${r.why}). La strategia non la gestisce: controllala e chiudila a mano. ${modeName(mode)}`, url: acctUrl(mode), tag: `err-${sym}` })
+        return null
+      }
+      placed = true
+      tm.fillAt = r.exchange.fillAt ?? Date.now()
+      pos = { ...pos, entry: r.entry, qty: r.qty, leverage: r.leverage, best: r.entry, init_stop: r.entry - side * s.sl * unit, opened_at: now,
+        exchange: { ...r.exchange, slip: { sigIn: tm.level, sigPx: tm.sigPx, fillIn: r.entry }, timing: tm } }
+      env.liveIds.add(String(r.exchange.positionId))
+      // prezzo di liquidazione vero dell'exchange, altrimenti calcolato sul prezzo eseguito
+      pos.liq_price = r.liqPrice || liqPriceOf(pos, risk.mmr, s.liqFee)
+    } catch (e) {
+      // posizione aperta e chiusa subito (stop rifiutato, margine non isolato): il costo vero va nel capitale dedicato
+      if (e.closed) await immediateCost(sym, e.closed, today, notes, mode).catch(() => null)
+      // l'exchange non accetta questo titolo via API (ordine o stop loss): segnato come non operabile, non si ritenta per qualche giorno
+      if (e.noSl || isApiReject(e.message, ex)) {
+        const kind = e.noSl ? 'stop' : 'ordini'
+        const fresh = await markNotOperable(sym, kind, e.message, Date.now(), ex).catch(() => false)
+        skip(`non operabile via API: ${kind === 'stop' ? 'stop loss non accettato' : 'ordine rifiutato'} (${e.message})`)
+        if (fresh) notes.push({ title: `⚠ ${sym}: non operabile via API`, body: `${kind === 'stop' ? `${X} non accetta lo stop loss via API (posizione chiusa subito)` : `${X} rifiuta gli ordini via API`}. Non lo tento più per ${RECHECK_DAYS} giorni. ${modeName(mode)}`, url: acctUrl(mode), tag: `api-${sym}` })
+        return null
+      }
+      if (e instanceof LiveSkip) {
+        skip(e.message)
+        if (e.notify) notes.push({ title: `⚠ ${sym}: trade non aperto`, body: `${e.message} · ${modeName(mode)}`, url: acctUrl(mode), tag: `err-${sym}` })
+        return null
+      }
+      skip(`ordine non riuscito: ${e.message}`)
+      notes.push({ title: `⚠ ${sym}: ordine non riuscito`, body: `${e.message} · ${modeName(mode)}`, url: acctUrl(mode), tag: `err-${sym}` })
       return null
     }
-    tm.fillAt = r.exchange.fillAt ?? Date.now()
-    pos = { ...pos, entry: r.entry, qty: r.qty, leverage: r.leverage, best: r.entry, init_stop: r.entry - side * s.sl * unit, opened_at: now,
-      exchange: { ...r.exchange, slip: { sigIn: tm.level, sigPx: tm.sigPx, fillIn: r.entry }, timing: tm } }
-    env.liveIds.add(String(r.exchange.positionId))
-    // prezzo di liquidazione vero dell'exchange, altrimenti calcolato sul prezzo eseguito
-    pos.liq_price = r.liqPrice || liqPriceOf(pos, risk.mmr, s.liqFee)
-  } catch (e) {
-    // posizione aperta e chiusa subito (stop rifiutato, margine non isolato): il costo vero va nel capitale dedicato
-    if (e.closed) await immediateCost(sym, e.closed, today, notes, mode).catch(() => null)
-    // l'exchange non accetta questo titolo via API (ordine o stop loss): segnato come non operabile, non si ritenta per qualche giorno
-    if (e.noSl || isApiReject(e.message, ex)) {
-      const kind = e.noSl ? 'stop' : 'ordini'
-      const fresh = await markNotOperable(sym, kind, e.message, Date.now(), ex).catch(() => false)
-      skip(`non operabile via API: ${kind === 'stop' ? 'stop loss non accettato' : 'ordine rifiutato'} (${e.message})`)
-      if (fresh) notes.push({ title: `⚠ ${sym}: non operabile via API`, body: `${kind === 'stop' ? `${X} non accetta lo stop loss via API (posizione chiusa subito)` : `${X} rifiuta gli ordini via API`}. Non lo tento più per ${RECHECK_DAYS} giorni. ${modeName(mode)}`, url: acctUrl(mode), tag: `api-${sym}` })
+    // registrazione dei dati d'entrata (mai bloccante: l'ordine nel Reale è già eseguito)
+    try { pos.exchange = { ...(pos.exchange || {}), rec: entryRec({ pos, sig, prep, tm, gate, dayPos, ctx }) } } catch { /* senza registrazione */ }
+    const [row] = await insertPos(pos)
+    try { env.note(mode, sym, 'aperto', { ...ev, id: row.id, fillPx: pos.entry, fillAt: tm.fillAt }) } catch { /* solo registrazione */ }
+    taken.push(row); dayPos.push(row)
+    // se dopo l'esecuzione lo stop risulta oltre la liquidazione dell'exchange, chiudi subito
+    if (stopPastLiq(pos)) {
+      await closePos({ ...pos, ...row }, pos.entry, 'stop oltre la liquidazione', accounts, notes)
+      skip('stop oltre la liquidazione (chiusa subito)')
       return null
     }
-    if (e instanceof LiveSkip) {
-      skip(e.message)
-      if (e.notify) notes.push({ title: `⚠ ${sym}: trade non aperto`, body: `${e.message} · ${modeName(mode)}`, url: acctUrl(mode), tag: `err-${sym}` })
-      return null
-    }
-    skip(`ordine non riuscito: ${e.message}`)
-    notes.push({ title: `⚠ ${sym}: ordine non riuscito`, body: `${e.message} · ${modeName(mode)}`, url: acctUrl(mode), tag: `err-${sym}` })
-    return null
+    notes.push({
+      title: `${side > 0 ? '▲ LONG' : '▼ SHORT'} ${sym} a ${fmt(pos.entry)}`,
+      body: `${sgn(pos.move_pct)}% dall'apertura · stop ${fmt(pos.init_stop)} · margine ${pos.margin.toFixed(0)} USDT × ${pos.leverage}x · ${modeName(mode)}${tm.src === 'veloce' ? ' · entrata veloce' : ''}`,
+      url: acctUrl(mode), tag: `pos-${row.id}`,
+    })
+    return row
+  } finally {
+    bk.fly.delete(sym); bk.flying -= margin
+    if (placed) bk.opened += margin; else bk.syms.delete(sym)
   }
-  // registrazione dei dati d'entrata (mai bloccante: l'ordine nel Reale è già eseguito)
-  try { pos.exchange = { ...(pos.exchange || {}), rec: entryRec({ pos, sig, prep, tm, gate, dayPos, ctx }) } } catch { /* senza registrazione */ }
-  const [row] = await insertPos(pos)
-  try { env.note(mode, sym, 'aperto', { ...ev, id: row.id, fillPx: pos.entry, fillAt: tm.fillAt }) } catch { /* solo registrazione */ }
-  taken.push(row); dayPos.push(row)
-  // se dopo l'esecuzione lo stop risulta oltre la liquidazione dell'exchange, chiudi subito
-  if (stopPastLiq(pos)) {
-    await closePos({ ...pos, ...row }, pos.entry, 'stop oltre la liquidazione', accounts, notes)
-    skip('stop oltre la liquidazione (chiusa subito)')
-    return null
-  }
-  notes.push({
-    title: `${side > 0 ? '▲ LONG' : '▼ SHORT'} ${sym} a ${fmt(pos.entry)}`,
-    body: `${sgn(pos.move_pct)}% dall'apertura · stop ${fmt(pos.init_stop)} · margine ${pos.margin.toFixed(0)} USDT × ${pos.leverage}x · ${modeName(mode)}${tm.src === 'veloce' ? ' · entrata veloce' : ''}`,
-    url: acctUrl(mode), tag: `pos-${row.id}`,
-  })
-  return row
 }
 
 // Costo di una posizione del Reale aperta e chiusa subito (commissioni + slittamento, dallo storico dell'exchange):

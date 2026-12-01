@@ -6,18 +6,20 @@ const BASE = 'https://fapi.bitunix.com'
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 // ---------- Limite richieste: max ~8 al secondo per stare sotto i 10/s di Bitunix ----------
+// La lettura dei prezzi del controllo veloce (allTickers) ha un posto in più: con gli ordini in parallelo
+// (docs/entrata-parallela.md) le chiamate firmate non la fanno mai aspettare dietro di loro. Totale sempre sotto 10/s.
 let slots = []
-async function throttle() {
+async function throttle(prio = false) {
   for (;;) {
     const now = performance.now()
     slots = slots.filter(t => now - t < 1000)
-    if (slots.length < 8) { slots.push(now); return }
+    if (slots.length < (prio ? 9 : 8)) { slots.push(now); return }
     await sleep(1000 - (now - slots[0]) + 5)
   }
 }
 
-async function getJson(path, { timeout = 10000 } = {}) {
-  await throttle()
+async function getJson(path, { timeout = 10000, prio = false } = {}) {
+  await throttle(prio)
   const res = await fetch(BASE + path, { signal: AbortSignal.timeout(timeout) })
   if (!res.ok) throw new Error(`Bitunix ${path.split('?')[0]} ${res.status}`)
   const j = await res.json()
@@ -71,7 +73,7 @@ export async function depth(symbol, limit = 50) {
 
 // Ultimo prezzo di TUTTI i perpetual con una sola richiesta: { SIMBOLOUSDT: prezzo }
 export async function allTickers() {
-  const data = await getJson('/api/v1/futures/market/tickers', { timeout: 4000 })
+  const data = await getJson('/api/v1/futures/market/tickers', { timeout: 4000, prio: true })
   const out = {}
   for (const t of data || []) { const p = +t.lastPrice || +t.last; if (p > 0) out[t.symbol] = p }
   return out

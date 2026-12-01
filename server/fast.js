@@ -72,6 +72,20 @@ export async function runFast(deps) {
     }
   }
   let lastRefresh = now()
+  // Ordini in parallelo (docs/entrata-parallela.md): la lettura dei prezzi non si ferma mai mentre partono gli ordini.
+  //  - inflight: ordini in volo per conto e titolo (`modo|titolo`); un titolo in volo non riparte;
+  //  - tried: titoli già tentati in questa chiamata, con qualunque esito: non si ritentano (come oggi, perché ogni esito lascia
+  //    una prenotazione o uno scarto);
+  //  - openedBy: titoli aperti in questa chiamata per conto (contano nei posti anche prima che il giro ricarichi lo stato);
+  //  - envs: un ambiente per exchange, tenuto finché ci sono ordini in volo su quell'exchange, così il saldo letto e il margine
+  //    già prenotato dagli ordini in volo restano condivisi; senza ordini in volo si rifà a ogni giro (saldo fresco).
+  const inflight = new Map(), tried = new Set(), openedBy = {}, envs = {}
+  const notes = [] // notifiche: partono alla fine di ogni giro (anche quelle degli ordini finiti nel frattempo)
+  const flyingOn = ex => [...inflight.keys()].some(k => exOf(k.split('|')[0]) === ex)
+  const flyingFor = mode => [...inflight.keys()].filter(k => k.split('|')[0] === mode).length
+  // misura dei tempi: intervalli tra letture consecutive dei prezzi nella finestra d'entrata
+  const gaps = []
+  let lastPollAt = null
   try {
     while (now() < deadline) {
       const tLoop = now()
@@ -87,7 +101,10 @@ export async function runFast(deps) {
       const tPx = now()
       log.polls++
       log.firstPollAt ??= tPx; log.lastPollAt = tPx
+      const pollGap = lastPollAt !== null ? tPx - lastPollAt : null
+      lastPollAt = tPx
       if (tPx < openTs) { await sleep(Math.max(0, POLL_MS - (now() - tLoop))); continue }
+      if (pollGap !== null && tPx < endTs) gaps.push(pollGap)
       const prepsBy = byEx(state.preps)
       // apertura: primo prezzo letto dalle 9:30:00 sul suo exchange (salvata, così la chiamata successiva usa la stessa)
       const newOpens = new Set()
@@ -121,20 +138,23 @@ export async function runFast(deps) {
           }
         } catch (e) { log.errors.push(`registro soglie: ${e.message}`) }
       }
+      // ultima lettura di ogni titolo prima di questa (per i tempi d'entrata: il superamento della soglia è tra le due)
+      const before = Object.fromEntries(exs.map(ex => [ex, { ...(prevPx[ex] || {}) }]))
       for (const ex of exs) { const px = pxOf(ex), pp = (prevPx[ex] ||= {}); for (const sym in px) pp[sym] = { at: tPx, px: px[sym] } }
-      // un contesto e un ambiente per exchange (saldo, limiti e scarti di quell'exchange)
-      const notes = []
-      const ctxs = {}, envs = {}
+      // un contesto per exchange in questo giro; l'ambiente per exchange resta finché ci sono ordini in volo su quell'exchange
+      for (const ex of Object.keys(envs)) if (!flyingOn(ex)) { await envs[ex].save(); delete envs[ex] }
+      const ctxs = {}
       const ctxOf = ex => (ctxs[ex] ||= { ex, today: day.date, nowMin, notes, accounts: state.accounts, braked: state.braked, mindex: state.mindex })
       for (const acc of state.active) {
         if (!modes.includes(acc.mode)) continue
         const s = acc.s, ex = exOf(acc.mode), px = pxOf(ex), ctx = ctxOf(ex), preps = prepsBy[ex] || {}
         if (nowMin < fromMinOf(s) || nowMin >= entryUntil(s)) continue
-        const taken = new Set(state.dayPos.filter(p => p.mode === acc.mode).map(p => p.symbol))
+        const taken = new Set([...state.dayPos.filter(p => p.mode === acc.mode).map(p => p.symbol), ...(openedBy[acc.mode] || [])])
         const cands = []
         for (let idx = 0; idx < s.symbols.length; idx++) {
           const sym = s.symbols[idx], p = px[sym], open = opens[ex]?.[sym], prep = preps[sym]
-          if (taken.has(sym) || state.skips[acc.mode]?.[sym] || !p || !open || !prep?.ok) continue
+          const key = `${acc.mode}|${sym}`
+          if (taken.has(sym) || inflight.has(key) || tried.has(key) || state.skips[acc.mode]?.[sym] || !p || !open || !prep?.ok) continue
           const { cu, cd } = thresholds(s, open)
           const side = p >= cu ? 1 : p <= cd ? -1 : 0
           if (!side) continue
@@ -145,7 +165,7 @@ export async function runFast(deps) {
           const k = { t: Math.floor(tPx / 60000) * 60000, min: nowMin, o: p, h: p, l: p, c: p, v: 0 }
           // level = soglia in cui scatta il segnale (prezzo del segnale per lo slittamento); entry = prezzo letto adesso
           const sig = { k, side, entry: p, open, R: rc.R, level: side > 0 ? cu : cd }
-          cands.push({ sym, sig, prep, idx, rank: fastRank(s, sig, prep, idx) })
+          cands.push({ sym, key, sig, prep, idx, rank: fastRank(s, sig, prep, idx), prev: before[ex]?.[sym] || null })
         }
         if (!cands.length) continue
         const env = envs[ex]
@@ -153,22 +173,50 @@ export async function runFast(deps) {
         const gate = await deps.accountGate(env, ctx, acc, state.dayPos)
         if (!gate) continue
         cands.sort((a, b) => a.rank - b.rank || a.idx - b.idx)
+        // posti: posizioni del giorno + ordini in volo non superano mai il massimo. I segnali in più aspettano il giro dopo:
+        // se un ordine in volo fallisce il posto si libera, come oggi con gli ordini uno dopo l'altro.
+        const maxPos = gate.rule?.maxPos || 0
+        let busy = flyingFor(acc.mode)
         for (const c of cands) {
-          try {
-            const row = await deps.openSignal(env, ctx, gate, state.dayPos, { sym: c.sym, sig: c.sig, prep: c.prep, price: px[c.sym], timing: { src: 'veloce', signalAt: tPx, sigPx: px[c.sym], level: c.sig.level } })
-            if (row) log.opened++
-          } catch (e) { log.errors.push(`${c.sym}: ${e.message}`) }
+          if (inflight.has(c.key) || tried.has(c.key)) continue
+          if (maxPos > 0 && taken.size < maxPos && taken.size + busy >= maxPos) continue
+          busy++
+          const timing = { src: 'veloce', signalAt: tPx, sigPx: px[c.sym], level: c.sig.level,
+            prevAt: c.prev?.at ?? null, prevPx: c.prev?.px ?? null, pollGapMs: pollGap, inflight: flyingOn(ex) ? [...inflight.keys()].filter(k => exOf(k.split('|')[0]) === ex).length : 0 }
+          const job = Promise.resolve()
+            .then(() => deps.openSignal(env, ctx, gate, state.dayPos, { sym: c.sym, sig: c.sig, prep: c.prep, price: px[c.sym], timing }))
+            .then(row => {
+              if (!row) return
+              log.opened++
+              ;(openedBy[acc.mode] ||= new Set()).add(c.sym)
+              if (!state.dayPos.some(p => p === row || (row.id != null && p.id === row.id))) state.dayPos.push(row)
+            })
+            .catch(e => { log.errors.push(`${c.sym}: ${e.message}`) })
+            .finally(() => {
+              // rimandato (posto o margine tenuti da un ordine in volo): si riprova al giro dopo; altrimenti non si ritenta
+              inflight.delete(c.key)
+              if (!env.waiting?.delete(c.key)) tried.add(c.key)
+              // i titoli scartati non si ricontrollano
+              for (const [m, list] of Object.entries(env.skips || {})) state.skips[m] = { ...(state.skips[m] || {}), ...list }
+            })
+          inflight.set(c.key, job)
         }
-        // i titoli scartati in questo giro non si ricontrollano
-        for (const [m, list] of Object.entries(env.skips || {})) state.skips[m] = { ...(state.skips[m] || {}), ...list }
       }
       for (const env of Object.values(envs)) await env.save()
       if (newFirst) await deps.saveFirsts(day.date, firsts).catch(e => log.errors.push(`registro soglie: ${e.message}`))
-      if (notes.length) await deps.notify(notes).catch(() => {})
+      if (notes.length) await deps.notify(notes.splice(0)).catch(() => {})
       await sleep(Math.max(0, POLL_MS - (now() - tLoop)))
     }
   } finally {
+    // fine della chiamata: si aspettano gli ordini ancora in volo, poi si salvano scarti e notifiche e si rilascia il blocco
+    await Promise.allSettled([...inflight.values()])
+    for (const env of Object.values(envs)) await env.save().catch(() => {})
+    if (notes.length) await deps.notify(notes.splice(0)).catch(() => {})
     await deps.setLock({ id, day: day.date, until: 0, modes: [] })
+  }
+  if (gaps.length) {
+    const g = [...gaps].sort((a, b) => a - b), q = x => g[Math.min(g.length - 1, Math.floor(x * g.length))]
+    log.gaps = { n: g.length, p50: q(0.5), p90: q(0.9), max: g.at(-1), over2s: g.filter(x => x > 2000).length, over5s: g.filter(x => x > 5000).length }
   }
   log.errors = log.errors.slice(0, 5)
   log.endedAt = now()
