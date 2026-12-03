@@ -30,6 +30,13 @@ function fastRank(s, sig, prep, idx) {
 // Primo minuto in cui si può entrare (indice di attività: dalle 9:35; ritardo d'entrata)
 const fromMinOf = s => Math.max(s.idxMode !== 'off' ? INDEX_FROM : OPEN_MIN, OPEN_MIN + (s.entryDelay || 0))
 
+// unione delle posizioni del giorno: quelle lette adesso più quelle già conosciute che la lettura non contiene
+export function mergePos(fresh, known) {
+  const out = [...(fresh || [])]
+  for (const p of known || []) if (!out.some(x => x === p || (p.id != null && x.id === p.id) || (x.mode === p.mode && x.symbol === p.symbol))) out.push(p)
+  return out
+}
+
 export async function runFast(deps) {
   const { now, sleep, nyDay } = deps
   const t0 = now()
@@ -91,7 +98,11 @@ export async function runFast(deps) {
       const tLoop = now()
       if (tLoop < startTs) { await sleep(Math.min(POLL_MS, startTs - tLoop)); continue }
       if (now() - lastRefresh >= REFRESH_MS) {
+        // le posizioni già conosciute non si perdono mai: una lettura partita mentre un ordine era in volo può arrivare
+        // dopo che quell'ordine ha salvato la posizione (docs/reale-vs-simulazione.md, sezione 5)
+        const known = state.dayPos
         state = await deps.loadState(day.date); modes = modesOf(state); exs = exsOf(state); lastRefresh = now()
+        state.dayPos = mergePos(state.dayPos, known)
         for (const ex of exs) opens[ex] ||= (await deps.getOpens(day.date, ex)) || {}
         await deps.setLock({ id, day: day.date, until: deadline + 5000, modes })
       }
@@ -179,7 +190,14 @@ export async function runFast(deps) {
         let busy = flyingFor(acc.mode)
         for (const c of cands) {
           if (inflight.has(c.key) || tried.has(c.key)) continue
-          if (maxPos > 0 && taken.size < maxPos && taken.size + busy >= maxPos) continue
+          // posti pieni (posizioni del giorno + aperte in questa chiamata): scartato qui, senza passare dall'ordine
+          if (maxPos > 0 && taken.size >= maxPos) {
+            env.skip(acc.mode, c.sym, 'limite posizioni al giorno', { at: tPx, px: px[c.sym], level: c.sig.level, side: c.sig.side, src: 'veloce' })
+            state.skips[acc.mode] = { ...(state.skips[acc.mode] || {}), [c.sym]: 'limite posizioni al giorno' }
+            tried.add(c.key)
+            continue
+          }
+          if (maxPos > 0 && taken.size < maxPos && taken.size + busy >= maxPos) continue // posto tenuto da un ordine in volo: giro dopo
           busy++
           const timing = { src: 'veloce', signalAt: tPx, sigPx: px[c.sym], level: c.sig.level,
             prevAt: c.prev?.at ?? null, prevPx: c.prev?.px ?? null, pollGapMs: pollGap, inflight: flyingOn(ex) ? [...inflight.keys()].filter(k => exOf(k.split('|')[0]) === ex).length : 0 }

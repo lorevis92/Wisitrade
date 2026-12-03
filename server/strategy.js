@@ -401,6 +401,26 @@ export async function claimSymbol(mode, day, sym, by) {
   return !error
 }
 
+// Prenotazione tolta: solo per un segnale rimandato prima dell'ordine (nessun ordine inviato), così si può riprovare
+export async function releaseClaim(mode, day, sym) {
+  await db().from('wt_meta').delete().eq('key', `claim:${mode}:${day}:${sym}`)
+}
+
+// Titoli con una posizione della strategia oggi in un conto, letti fuori dalla memoria: posizioni salvate nel database
+// più posizioni aperte sull'exchange sui titoli prenotati oggi da questo conto (anche appena eseguite e non ancora salvate).
+// Sui titoli prenotati non ci sono posizioni manuali: la strategia non apre dove ne trova una.
+export async function strategySymbols(mode, day, a) {
+  const [rows, claims, open] = await Promise.all([
+    q(db().from('wt_positions').select('symbol').eq('mode', mode).eq('day', day)),
+    q(db().from('wt_meta').select('key').like('key', `claim:${mode}:${day}:%`)),
+    a.api.openPositions(),
+  ])
+  const out = new Set(rows.map(r => r.symbol))
+  const perps = new Set(open.map(p => p.symbol))
+  for (const { key } of claims) { const sym = key.slice(`claim:${mode}:${day}:`.length); if (perps.has(a.perpOf(sym))) out.add(sym) }
+  return out
+}
+
 // Titoli scartati di oggi, per conto: wt_meta `orbskip:<giorno>` (Bitunix) o `orbskip:<exchange>:<giorno>`
 export const skipKey = (ex, day) => `orbskip${exSuffix(ex)}:${day}`
 // Un ambiente per exchange (ex): saldo, posizioni della strategia, limiti (leva massima, scaglioni) di quell'exchange
@@ -539,6 +559,16 @@ export async function openSignal(env, ctx, gate, dayPos, { sym, sig, prep, price
     const pair = await pairFor(ex, sym)
     if (!pair) { skip(`perpetual non disponibile su ${X}`); return null }
     if (env.liveIds === null) env.liveIds = await (env.idsP ||= ourLiveIds(mode))
+    // ultima barriera prima dell'ordine: posizioni della strategia lette dal database e dall'exchange (non solo dalla memoria)
+    // più gli altri ordini in volo; il limite di posizioni vale da solo, qualunque sia il saldo (docs/reale-vs-simulazione.md)
+    if (rule.maxPos > 0) {
+      const real = await strategySymbols(mode, today, a).catch(() => null)
+      const flying = [...bk.fly].filter(x => x !== sym)
+      if (!real) { await releaseClaim(mode, today, sym); env.wait(mode, sym); return null } // non verificabile: non si invia, si riprova
+      real.delete(sym)
+      if (real.size >= rule.maxPos) { skip('limite posizioni al giorno'); return null }
+      if (new Set([...real, ...flying]).size >= rule.maxPos) { await releaseClaim(mode, today, sym); env.wait(mode, sym); return null }
+    }
     try {
       tm.orderAt = Date.now()
       const r = await openLiveSafe(a.api, { perp: a.perpOf(sym), pair, side, notional, price, leverage: s.leverage, stopDist: s.sl * unit, ourIds: env.liveIds, clientId: `${a.clientPrefix}${Date.now()}${sym}`.slice(0, 32) })

@@ -62,7 +62,7 @@ Il confronto serale dà un risultato diverso dalla pagina perché usa sempre lo 
   - se lo stato del giorno viene ricaricato (ogni 10 s) mentre un ordine finisce, la lettura vecchia può non contare quella posizione;
   - per qualche secondo il conto dei posti è più basso del vero, e con saldo sufficiente si possono aprire più posizioni del massimo (prova: 5 con massimo 3).
   - **Il 2/12 su Bitget è successo:** 8 segnali dopo la decima posizione sono stati scartati per «saldo insufficiente» invece che per «limite posizioni». Li ha fermati il controllo del saldo, perché con 10 trade al 10% il capitale è tutto impegnato.
-  - **Non l'ho corretto:** la richiesta era solo analisi. La correzione proposta è nella sezione 5.
+  - **Corretto il 3/12:** docs/entrata-parallela.md, «Correzione del 3/12».
 
 ## 1. Trade per trade: chi ha preso cosa e perché
 
@@ -351,7 +351,7 @@ Gli ordini in parallelo sono in funzione dal 1/12 (commit `3a4e35a`, docs/entrat
 - **Bitunix:** capitale 53,09. Il saldo totale non l'ho letto, perché le chiavi non sono in locale; vale lo stesso se è vicino al capitale.
 - **La protezione non è garantita:** con un capitale dedicato più basso del saldo, o con un margine per trade più basso, si potrebbero superare le 10 posizioni.
 
-**Correzione proposta (non applicata: la richiesta era solo analisi):**
+**Corretto il 3/12** (docs/entrata-parallela.md, «Correzione del 3/12»). Questa era la proposta:
 1. In `server/fast.js`, quando si ricarica lo stato, tenere le posizioni già conosciute che la lettura nuova non contiene (unione per `id`), così una lettura vecchia non toglie mai una posizione.
 2. Quando le posizioni del giorno più quelle aperte nella chiamata raggiungono il massimo, scartare il segnale per «limite posizioni al giorno» direttamente nel controllo veloce, senza passare da `openSignal`.
 3. Aggiungere a tests/parallel.test.mjs la prova con la lettura dello stato lenta, che oggi fallisce (5 posizioni con massimo 3).

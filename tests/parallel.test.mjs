@@ -22,7 +22,7 @@ const { realFastDeps } = await import('../server/fast-run.js')
 
 // Scenario: crossAt = secondi dopo le 9:30 in cui ogni titolo supera la soglia (+1,25%); slow = ordini d'apertura che
 // restano in volo per N secondi (virtuali); fail = ordini d'apertura rifiutati dall'exchange.
-async function scenario({ crossAt, maxPos = 10, available = 1000, manualMargin = 0, slow = {}, fail = [], calls = 1, maxRun = 25000 }) {
+async function scenario({ crossAt, maxPos = 10, available = 1000, manualMargin = 0, slow = {}, fail = [], calls = 1, maxRun = 25000, staleLoad = false, capital = 300, marginPct = 10 }) {
   let clock = T(569, 58)
   const realNow = Date.now, realFetch = globalThis.fetch
   Date.now = () => clock
@@ -50,11 +50,11 @@ async function scenario({ crossAt, maxPos = 10, available = 1000, manualMargin =
   globalThis.fetch = ex.fetch
   const lim = Object.fromEntries(STRATEGY_SYMBOLS.map(x => [x, { available: true, maxLev: 50, tiers: null, fundingH: 8 }]))
   const D = fakeDb({
-    wt_accounts: [{ mode: 'live', enabled: true, balance: 0, start_balance: 0, updated_at: 0, settings: { symbols: SYMS, capitalMode: 'dedicated', capitalDedicated: 300, maxPos, leverage: 5, marginPct: 10, movePct: 1.25, room: 0, maxDayLoss: 10, brakePct: 0, signalRank: 'list' } }],
+    wt_accounts: [{ mode: 'live', enabled: true, balance: 0, start_balance: 0, updated_at: 0, settings: { symbols: SYMS, capitalMode: 'dedicated', capitalDedicated: capital, maxPos, leverage: 5, marginPct, movePct: 1.25, room: 0, maxDayLoss: 10, brakePct: 0, signalRank: 'list' } }],
     wt_prep: SYMS.map(symbol => ({ day: DAY, symbol, data: { ok: true, unit: 1, levels: [], slotVol: {} }, created_at: 0 })),
     wt_meta: [
       { key: 'pairs', value: { at: clock, list: SYMS.map(s => ({ symbol: `${s}USDT`, basePrecision: 2, minQty: 0.01, quotePrecision: 2, maxLeverage: 50 })) } },
-      { key: 'capital:live', value: { set: 300, start: 300, startAt: 0, current: 300, lossRef: 300, trades: 0, history: [] } },
+      { key: 'capital:live', value: { set: capital, start: capital, startAt: 0, current: capital, lossRef: capital, trades: 0, history: [] } },
       { key: 'bitunix:limits', value: { at: clock, data: lim } },
     ],
     wt_positions: [],
@@ -63,7 +63,11 @@ async function scenario({ crossAt, maxPos = 10, available = 1000, manualMargin =
   const tick = () => { const sec = (clock - T(570)) / 1000; for (const s of SYMS) prices[`${s}USDT`] = crossAt[s] != null && sec >= crossAt[s] ? 102 + Math.max(0, sec - crossAt[s]) * 0.01 : 100 }
   tick()
   const notes = []
-  const mk = () => ({ ...realFastDeps(), now: () => clock, sleep: async ms => { clock += Math.max(ms, 1); tick(); wake(); await new Promise(r => setImmediate(r)) }, maxRun, notify: async n => { notes.push(...n) } })
+  // lettura dello stato lenta: parte prima che un ordine salvi la posizione e arriva dopo (risposta vecchia)
+  const base = realFastDeps()
+  let loads = 0
+  const loadState = staleLoad ? async d => { const snap = await base.loadState(d); loads++; clock += 5000; tick(); wake(); await new Promise(r => setTimeout(r, 100)); return snap } : base.loadState
+  const mk = () => ({ ...base, loadState, now: () => clock, sleep: async ms => { clock += Math.max(ms, 1); tick(); wake(); await new Promise(r => setImmediate(r)) }, maxRun, notify: async n => { notes.push(...n) } })
   try {
     const logs = await Promise.all(Array.from({ length: calls }, () => runFast(mk())))
     const rows = D.tables.wt_positions.filter(p => p.mode === 'live')
@@ -145,6 +149,60 @@ await test('stessa funzione richiamata due volte insieme: mai due ordini sullo s
   assert.deepEqual(n, { AAPLUSDT: 1, MSFTUSDT: 1, AMZNUSDT: 1 }, JSON.stringify(n))
   assert.equal(r.rows.length, 3)
   for (const s of ['AAPL', 'MSFT', 'AMZN']) assert.equal(r.D.tables.wt_meta.filter(m => m.key === `claim:live:${DAY}:${s}`).length, 1)
+})
+
+for (const [name, opts] of [
+  ['capitale dedicato 300, margine 10%', {}],
+  ['capitale dedicato 100 e margine 5% (molto sotto il saldo di 1000)', { capital: 100, marginPct: 5 }],
+]) {
+  await test(`lettura dello stato lenta che arriva dopo il salvataggio di un ordine: massimo 3, 5 segnali → al massimo 3 posizioni (${name})`, async () => {
+    const r = await scenario({ staleLoad: true, crossAt: { AAPL: 5, MSFT: 5, AMZN: 16, NVDA: 25, TSLA: 25 }, maxPos: 3, slow: { AAPL: 9, MSFT: 9 }, maxRun: 40000, ...opts })
+    assert.ok(r.opensSent.length <= 3, `ordini inviati: ${r.opensSent.map(x => x.sym)}`)
+    assert.equal(r.rows.length, 3, JSON.stringify(r.sk))
+    assert.ok(r.ex.positions.length <= 3)
+    // gli altri scartati per il limite, non per il saldo
+    for (const s of ['NVDA', 'TSLA']) assert.match(r.sk[s] || '', /limite posizioni/, `${s}: ${r.sk[s]}`)
+  })
+}
+
+await test("ultima barriera: con la memoria vuota, le posizioni lette dal database e dall'exchange bloccano l'ordine oltre il massimo", async () => {
+  const { strategySymbols, openSignal, entryEnv, accountGate } = await import('../server/strategy.js')
+  const { adapter } = await import('../server/exchanges/index.js')
+  let clock = T(570, 30)
+  const realNow = Date.now, realFetch = globalThis.fetch
+  Date.now = () => clock
+  const ex = fakeBitunix({ prices: Object.fromEntries(SYMS.map(s => [`${s}USDT`, 102])) })
+  ex.clock = () => clock
+  // AAPL salvata nel database; MSFT eseguita sull'exchange ma non ancora salvata (solo prenotata); GOOGL manuale (non conta)
+  ex.positions.push({ positionId: '900', symbol: 'MSFTUSDT', side: 1, qty: 1, entry: 102, marginMode: 'ISOLATION', leverage: 5, ctime: T(570, 10) })
+  ex.positions.push({ positionId: '901', symbol: 'GOOGLUSDT', side: 1, qty: 1, entry: 100, marginMode: 'CROSS', leverage: 10, ctime: T(500) })
+  globalThis.fetch = ex.fetch
+  const lim = Object.fromEntries(STRATEGY_SYMBOLS.map(x => [x, { available: true, maxLev: 50, tiers: null, fundingH: 8 }]))
+  const D = fakeDb({
+    wt_accounts: [{ mode: 'live', enabled: true, settings: { symbols: SYMS, capitalMode: 'dedicated', capitalDedicated: 300, maxPos: 2, leverage: 5, marginPct: 10, movePct: 1.25, room: 0, maxDayLoss: 10, brakePct: 0 } }],
+    wt_prep: [], wt_positions: [{ id: 1, mode: 'live', day: DAY, symbol: 'AAPL', status: 'open', side: 1, exchange: { positionId: '899' } }],
+    wt_meta: [
+      { key: 'pairs', value: { at: clock, list: SYMS.map(s => ({ symbol: `${s}USDT`, basePrecision: 2, minQty: 0.01, quotePrecision: 2, maxLeverage: 50 })) } },
+      { key: 'capital:live', value: { set: 300, start: 300, startAt: 0, current: 300, lossRef: 300, trades: 0, history: [] } },
+      { key: 'bitunix:limits', value: { at: clock, data: lim } },
+      { key: `claim:live:${DAY}:AAPL`, value: {} }, { key: `claim:live:${DAY}:MSFT`, value: {} },
+    ],
+  })
+  __setDb(D.client)
+  try {
+    const seen = await strategySymbols('live', DAY, adapter('bitunix'))
+    assert.deepEqual([...seen].sort(), ['AAPL', 'MSFT'])
+    const { settingsFor } = await import('../shared/opening.js')
+    const acc = { ...D.tables.wt_accounts[0], s: settingsFor('live', D.tables.wt_accounts[0].settings) }
+    const ctx = { ex: 'bitunix', today: DAY, nowMin: 570, notes: [], accounts: { live: D.tables.wt_accounts[0] }, braked: {}, mindex: null }
+    const env = await entryEnv(ctx)
+    const gate = await accountGate(env, ctx, acc, []) // memoria vuota: nessuna posizione conosciuta
+    const sig = { k: { t: T(570), min: 570, o: 102, h: 102, l: 102, c: 102, v: 1 }, side: 1, entry: 102, open: 100, R: null, level: 101.5625 }
+    const row = await openSignal(env, ctx, gate, [], { sym: 'AMZN', sig, prep: { ok: true, unit: 1, levels: [] }, price: 102, timing: { src: 'veloce', signalAt: clock } })
+    assert.equal(row, null)
+    assert.ok(!ex.calls.some(c => c.path.endsWith('/place_order')), 'ordine inviato oltre il massimo')
+    assert.match(env.skips.live?.AMZN || '', /limite posizioni/)
+  } finally { globalThis.fetch = realFetch; Date.now = realNow }
 })
 
 for (const [s, n] of results) console.log(s.padEnd(7), n)
