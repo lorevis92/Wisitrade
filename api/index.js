@@ -17,6 +17,7 @@ import { waitUntil } from '@vercel/functions'
 import { fastEntries } from '../server/fast-run.js'
 import { operable, keepOperable, operableView, clearMarks } from '../server/operable.js'
 import { compareDay } from '../server/compare.js'
+import { loadOrderData } from '../server/secs.js'
 import { loadLiveSlip, slipValues, SLIP_KINDS, SLIP_DEFAULT, SLIP_LAST, SLIP_MIN_N } from '../server/slippage.js'
 import { adapter, adapterOf } from '../server/exchanges/index.js'
 import { EX_LIST, DEFAULT_EX, ACCOUNT_KEYS, isEx, liveKey, kindOf, exOf, isAccount, acctName, exName, exSuffix, prepDay } from '../shared/venues.js'
@@ -208,10 +209,14 @@ async function prepareSim(body, phase = () => {}, onSymbol = null) {
   // slittamento misurato nel Reale dello stesso exchange, per tipo d'entrata e d'uscita (server/slippage.js; con meno di 5
   // trade di un tipo vale il predefinito). Con l'opzione spenta si usa lo slittamento fisso impostato (s.slip).
   const slipKinds = s.slipLive ? slipValues(await loadLiveSlip(ex)) : null
+  // ordine vero dei segnali dell'apertura (dati al secondo: scambi di Bitget o registro del controllo veloce del Reale);
+  // i giorni senza dati restano con l'ordine della lista (docs/reale-vs-simulazione.md)
+  phase("carico i dati al secondo dell'apertura")
+  const orderData = await loadOrderData(ex, body.from, body.to).catch(() => ({}))
   // giorni che il motore simulerà: di borsa, nel periodo, con almeno un titolo scelto con dati (come in runSimulation)
   const inPeriod = Object.keys(days).filter(d => d >= body.from && d <= body.to).sort()
   const simDays = inPeriod.filter(d => isTradingDay(d, weekdayOf(d)) && s.symbols.some(sym => sym in days[d])).length
-  return { ex, exName: X, body, s0, s, apiExcluded, days, inPeriod, simDays, t0, loadMs: Date.now() - t0, opts: { from: body.from, to: body.to, capital, limits, mindex, story: true, minOrder, slipKinds } }
+  return { ex, exName: X, body, s0, s, apiExcluded, days, inPeriod, simDays, t0, loadMs: Date.now() - t0, opts: { from: body.from, to: body.to, capital, limits, mindex, story: true, minOrder, slipKinds, orderData } }
 }
 function simPayload(p, r) {
   const MAX_TRADES = 4000

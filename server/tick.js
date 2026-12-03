@@ -16,6 +16,7 @@ import { presetLive } from './strategy.js'
 import { recordSpreads } from './spreads.js'
 import { isTradingDay } from '../shared/opening.js'
 import { eveningCompare } from './compare.js'
+import { fillSecs, SECS_EXCHANGES } from './secs.js'
 import { adapter } from './exchanges/index.js'
 import { EX_LIST, DEFAULT_EX } from '../shared/venues.js'
 
@@ -119,6 +120,12 @@ export async function tick() {
             out[`archive_${ex}`] = rx.busy ? { busy: true } : rx.error ? { error: rx.error } : { saved: rx.saved, remaining: rx.remaining, ...(rx.errors?.length ? { errors: rx.errors.slice(0, 2) } : {}) }
             const left5 = 50000 - (Date.now() - t0)
             if (!rx.busy && !rx.error && left5 > 10000 && (rx.saved > 0 || info.minutes % 30 === 0)) out[`index_${ex}`] = await ensureIndex({ budgetMs: left5 - 8000, ex }).catch(e => ({ error: e.message }))
+          }
+          // scambi al secondo dell'apertura (9:30–9:35) per l'ordine vero dei segnali nella Simulazione: prima che Bitget li cancelli
+          for (const ex of SECS_EXCHANGES) {
+            const left6 = 50000 - (Date.now() - t0)
+            if (left6 < 12000) break
+            out[`secs_${ex}`] = await fillSecs({ ex, budgetMs: Math.min(20000, left6 - 8000), today: info.date, minutes: info.minutes }).catch(e => ({ error: e.message }))
           }
         }
       } catch (e) { out.archive = { error: e.message } }

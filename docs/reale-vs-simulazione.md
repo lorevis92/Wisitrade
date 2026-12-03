@@ -1,5 +1,7 @@
 # Reale contro Simulazione
 
+> **Aggiornamento 3/12:** la Simulazione e il confronto serale ora usano l'ordine vero dei segnali e lo slittamento misurato. Cosa è cambiato e la verifica giorno per giorno sono nella sezione «Simulazione più fedele (3/12)».
+
 Analisi del 3/12/2026 sui giorni in cui il Reale ha operato:
 - **Bitget:** 10 giorni, dal 18/11 al 2/12;
 - **Bitunix:** 17 giorni, dal 9/11 al 2/12.
@@ -357,6 +359,150 @@ Gli ordini in parallelo sono in funzione dal 1/12 (commit `3a4e35a`, docs/entrat
 3. Aggiungere a tests/parallel.test.mjs la prova con la lettura dello stato lenta, che oggi fallisce (5 posizioni con massimo 3).
 
 **Come tornare indietro senza correggere:** gli ordini in parallelo si tolgono con `git revert 3a4e35a` (docs/entrata-parallela.md).
+
+## Simulazione più fedele (3/12): ordine vero dei segnali e slittamento misurato nel confronto serale
+
+Le regole di trading non cambiano e il Reale non è toccato: cambia solo come la Simulazione ricostruisce l'apertura.
+
+### Cosa è cambiato
+
+**1. Ordine dei segnali dello stesso minuto** (`simulationSteps` in shared/engine.js, opzione `orderData`)
+- Quando nello stesso minuto scattano più segnali, la Simulazione li mette in fila per **l'istante in cui il prezzo supera davvero la soglia**, come il Reale che dà i posti a chi arriva prima.
+- I segnali senza dati al secondo vanno dopo quelli con i dati; tra loro resta la regola di prima (lista).
+- **Bitget:** l'istante viene dagli scambi pubblici.
+- **Bitunix:** non ha uno storico pubblico degli scambi, quindi si usa il registro del controllo veloce del Reale (`fast:first`, prima lettura oltre la soglia).
+
+**2. Lato nella prima candela.** Nelle candele delle 9:30–9:34 con i dati al secondo, il percorso dentro la candela è quello vero: si sa se è venuto prima il massimo o il minimo.
+- Quando la candela tocca tutte e due le soglie, il lato non si indovina più.
+- Anche le uscite dentro quelle candele seguono l'ordine vero.
+- Con il registro di Bitunix si sa solo quale soglia il Reale ha visto superare per prima, e quel minuto segue quella.
+- Il Reale non è toccato: le sue candele non hanno mai il percorso (`pathOf` in shared/opening.js usa `b.path` solo se c'è).
+
+**3. Giorni senza dati: come prima,** e la pagina lo dice giorno per giorno.
+- Nella tabella «Giorno per giorno» della Simulazione c'è la colonna **Ordine**:
+  - «vero · scambi»;
+  - «vero · registro del Reale»;
+  - «vero in parte (k/n)»;
+  - «lista»: dati al secondo mancanti, mostrato in giallo.
+- Sopra la tabella, il conteggio dei giorni di ogni tipo.
+- Per Bitget si contano i segnali delle 9:30–9:34: lì si riempiono i posti, e lì ci sono i dati.
+
+**4. Archivio dei dati al secondo** (server/secs.js, shared/secs.js)
+- **Bitget:**
+  - ogni giorno, dagli scambi pubblici (`fills-history`, conservati da Bitget circa 90 giorni), le 9:30–9:35 di New York dei titoli scelti nel Reale Bitget, salvate in forma compatta in wt_meta `secs:bitget:<giorno>`;
+  - **Forma compatta, circa 70 KB al giorno:** primo scambio, nuovi massimi e nuovi minimi con il secondo, secondo del massimo e del minimo di ogni minuto.
+  - Il controllo ogni minuto lo fa fuori orario, dopo l'archivio e il confronto serale. Recupera anche i giorni passati ancora disponibili (fino a 85 giorni), un pezzo alla volta.
+  - Un titolo che Bitget non ha (HIMS) si segna come vuoto.
+  - Ho già recuperato i 10 giorni del Reale; gli altri li completa il controllo ogni minuto nelle prossime notti.
+- **Bitunix:** il registro `fast:first:<giorno>` è già permanente in wt_meta (nessuna pulizia lo tocca) e si legge da lì. Esiste dal 12/11; dal 9 all'11/11 mancano i dati.
+
+**5. Confronto serale** (server/compare.js, versione 2)
+- Usa lo **slittamento misurato nel Reale dell'exchange**, per tipo d'entrata e d'uscita, come la pagina, invece dello 0,05% fisso. Usa anche l'**ordine vero dei segnali**.
+- Con la versione nuova il controllo ogni minuto rifà da solo gli ultimi 15 giorni, uno per giro, fuori orario.
+- **Il 2/12 su Bitget darà −2,74%:** la pagina con la lista dava +6,28%, il Reale −2,49%.
+
+**Prove:**
+- `node tests/order.test.mjs`:
+  - registro compatto;
+  - segnali dello stesso minuto in fila per istante vero, con gli scambi e con il registro;
+  - giorno con dati solo in parte;
+  - lato dagli scambi nella prima candela;
+  - giorni senza dati identici a prima.
+- Le prove di prima passano tutte.
+
+### Verifica sui giorni del Reale
+
+**Colonne:**
+- **Vecchia:** il confronto serale di prima (lista, 0,05%).
+- **Pagina di prima:** lista con lo slittamento misurato.
+- **Nuova:** ordine vero più slittamento misurato, cioè il confronto serale e la pagina da oggi.
+- **Divario:** |Reale − Simulazione| in punti del capitale del giorno.
+
+**Bitget**
+
+| Giorno | Reale | Vecchia (confronto serale) | Pagina di prima (lista + slittamento misurato) | Nuova (ordine vero + slittamento misurato) | In comune: vecchia → nuova | Divario: vecchia → nuova | Ordine |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 18/11 | **+5,41** | +12,39 | +7,10 | +13,02 | 7 → 8 su 10 | 6,97 → 7,60 | scambi, 26/26 |
+| 19/11 | **−1,86** | −8,86 | −8,72 | +1,17 | 7 → 8 su 10 | 7,00 → 3,04 | scambi, 40/40 |
+| 20/11 | **+1,66** | +11,90 | +6,18 | −0,44 | 8 → 9 su 10 | 10,24 → 2,10 | scambi, 63/63 |
+| 23/11 | **+5,36** | +7,24 | +6,39 | +7,82 | 2 → 5 su 10 | 1,88 → 2,46 | scambi, 65/65 |
+| 24/11 | **+3,31** | +1,87 | +1,52 | +12,15 | 6 → 6 su 10 | 1,44 → 8,84 | scambi, 58/58 |
+| 25/11 | **+1,99** | +8,00 | +7,05 | +0,84 | 4 → 6 su 10 | 6,02 → 1,15 | scambi, 53/53 |
+| 27/11 | **+6,52** | +8,92 | +7,43 | +7,89 | 5 → 8 su 10 | 2,40 → 1,37 | scambi, 56/56 |
+| 30/11 | **−0,82** | +5,70 | +3,57 | −1,14 | 6 → 8 su 10 | 6,52 → 0,32 | scambi, 43/43 |
+| 01/12 | **+4,16** | −9,99 | −12,09 | −10,96 | 9 → 9 su 10 | 14,15 → 15,12 | scambi, 33/33 |
+| 02/12 | **−2,49** | +7,09 | +6,28 | −2,74 | 4 → 9 su 10 | 9,58 → 0,25 | scambi, 32/32 |
+
+- tutti (10 giorni): divario medio 6,62 (vecchia) → 5,13 (pagina) → **4,22** (nuova), chiuso il 36% rispetto alla vecchia; titoli in comune 5,8 → 7,6; Reale meno nuova: media −0,44, deviazione 6,55, t −0,2; somma Reale +23,2, nuova +27,6
+- prima del 1/12 (Reale lento in lettura) (8 giorni): divario medio 5,31 (vecchia) → 3,28 (pagina) → **3,36** (nuova), chiuso il 37% rispetto alla vecchia; titoli in comune 5,6 → 7,3; Reale meno nuova: media −2,47, deviazione 3,97, t −1,8; somma Reale +21,6, nuova +41,3
+- dal 1/12 (ordini in parallelo) (2 giorni): divario medio 11,86 (vecchia) → 12,51 (pagina) → **7,68** (nuova), chiuso il 35% rispetto alla vecchia; titoli in comune 6,5 → 9,0; Reale meno nuova: media +7,68, deviazione 10,52, t 1,0; somma Reale +1,7, nuova −13,7
+- trade uguali (titolo e lato): 71; Reale meno nuova per trade: media +0,17, deviazione 1,96 → da sola l'esecuzione spiega una deviazione giornaliera di circa 3,1 punti (10 trade, ognuno metà del capitale)
+
+**Bitunix**
+
+| Giorno | Reale | Vecchia (confronto serale) | Pagina di prima (lista + slittamento misurato) | Nuova (ordine vero + slittamento misurato) | In comune: vecchia → nuova | Divario: vecchia → nuova | Ordine |
+|---|---:|---:|---:|---:|---:|---:|---|
+| 09/11 | **−6,39** | −8,79 | −6,76 | −6,76 | 1 → 1 su 6 | 2,39 → 0,37 | lista (nessun dato) |
+| 10/11 | **−10,36** | −9,15 | +4,96 | +4,96 | 3 → 3 su 10 | 1,21 → 15,31 | lista (nessun dato) |
+| 11/11 | **+1,53** | −1,90 | +4,19 | +4,19 | 5 → 5 su 10 | 3,43 → 2,66 | lista (nessun dato) |
+| 12/11 | **−7,10** | −9,10 | −9,66 | −9,66 | 10 → 10 su 10 | 2,00 → 2,56 | registro del Reale, 16/16 |
+| 13/11 | **−0,97** | −1,75 | −1,45 | −1,45 | 10 → 10 su 10 | 0,79 → 0,49 | registro del Reale, 13/13 |
+| 16/11 | **+4,10** | +4,10 | +4,42 | +4,22 | 8 → 9 su 10 | 0,00 → 0,12 | registro del Reale, 18/18 |
+| 17/11 | **+0,65** | +3,37 | +3,63 | +3,63 | 9 → 9 su 10 | 2,71 → 2,97 | registro del Reale, 12/12 |
+| 18/11 | **+9,22** | +9,82 | +10,16 | +10,16 | 10 → 10 su 10 | 0,60 → 0,95 | registro del Reale, 13/13 |
+| 19/11 | **−2,07** | −2,99 | −2,59 | −2,72 | 10 → 10 su 10 | 0,92 → 0,65 | registro del Reale, 20/20 |
+| 20/11 | **−0,87** | −2,88 | −2,56 | −2,56 | 10 → 10 su 10 | 2,00 → 1,68 | registro del Reale, 23/24 |
+| 23/11 | **+6,65** | +7,07 | +7,45 | +7,23 | 8 → 9 su 10 | 0,43 → 0,59 | registro del Reale, 24/24 |
+| 24/11 | **+6,21** | +6,64 | +6,55 | +6,55 | 9 → 9 su 10 | 0,42 → 0,33 | registro del Reale, 18/18 |
+| 25/11 | **+8,58** | +9,39 | +9,62 | +9,62 | 9 → 9 su 10 | 0,82 → 1,04 | registro del Reale, 21/21 |
+| 27/11 | **+8,15** | +8,12 | +8,32 | +9,08 | 7 → 9 su 10 | 0,03 → 0,93 | registro del Reale, 16/16 |
+| 30/11 | **+3,48** | −2,41 | −2,15 | −2,15 | 6 → 6 su 10 | 5,89 → 5,63 | registro del Reale, 13/15 |
+| 01/12 | **−5,38** | −8,32 | −9,09 | −9,09 | 9 → 9 su 10 | 2,93 → 3,70 | registro del Reale, 15/15 |
+| 02/12 | **−6,37** | −5,75 | −4,82 | −4,82 | 10 → 10 su 10 | 0,62 → 1,55 | registro del Reale, 13/13 |
+
+- tutti (17 giorni): divario medio 1,60 (vecchia) → 2,42 (pagina) → **2,44** (nuova), il 53% più largo della vecchia; titoli in comune 7,9 → 8,1; Reale meno nuova: media −0,67, deviazione 4,36, t −0,6; somma Reale +9,1, nuova +20,4
+- con il registro (14 giorni): divario medio 1,44 (vecchia) → 1,62 (pagina) → **1,66** (nuova), il 15% più largo della vecchia; titoli in comune 8,9 → 9,2; Reale meno nuova: media +0,44, deviazione 2,27, t 0,7; somma Reale +24,3, nuova +18,0
+- trade uguali (titolo e lato): 137; Reale meno nuova per trade: media −0,04, deviazione 1,06 → da sola l'esecuzione spiega una deviazione giornaliera di circa 1,7 punti (10 trade, ognuno metà del capitale)
+
+
+**Bitunix dal 9 all'11/11:** mancano le impostazioni del giorno e il registro. La Simulazione è rifatta con impostazioni ricostruite diverse da quelle usate allora (per esempio il 10/11 +4,96 invece di −9,15), quindi quei tre giorni non vanno contati. Sui 14 giorni con il registro il conto è quello della riga «con il registro».
+
+### Cosa dicono
+
+**Bitget: il divario medio scende da 6,6 a 4,2 punti al giorno, e i titoli in comune salgono da 5,8 a 7,6 su 10.**
+- **Dove l'ordine del Reale e quello vero coincidono la nuova Simulazione è quasi esatta:**
+  - 2/12: −2,74 contro −2,49, 9 titoli su 10 in comune;
+  - 30/11: −1,14 contro −0,82;
+  - anche 20/11, 25/11 e 27/11 sono vicini.
+- **Prima del 1/12 il Reale leggeva i prezzi ogni 5 secondi circa all'apertura** (ordini in fila, docs/slittamento-entrata.md). Il suo ordine non era quello vero del mercato, e la nuova Simulazione riproduce un Reale veloce.
+  - Per questo il 18/11 e il 24/11 la nuova si allontana: il 24/11 ha 6 titoli in comune come prima, ma diversi, e +12,15 contro +3,31.
+  - Dal 1/12 il Reale legge ogni secondo, e l'ordine vero è quello che conta.
+- **Il 1/12 resta lontano** (−10,96 contro +4,16), per due motivi che l'ordine non tocca:
+  - **BE:** il Reale ha preso come apertura il primo prezzo letto (211,81), la Simulazione l'apertura della candela (212,16). Lo 0,16% di differenza sposta la soglia short sotto il minimo del Reale.
+  - **HUT:** negli scambi il prezzo supera per un attimo la soglia short prima della long. Il Reale, che legge una volta al secondo, non l'ha visto; la Simulazione con gli scambi sì.
+  - Insieme portano la Simulazione allo stop e al freno delle 9:31.
+  - **Per chiuderlo** servirebbe usare nella Simulazione l'apertura letta dal Reale (`fast:opens`), dove c'è. Non l'ho fatto, perché non era richiesto.
+
+**Bitunix:** il divario era già piccolo e resta tale.
+- Sui 14 giorni con il registro è 1,4 punti con la vecchia e 1,7 con la nuova.
+- L'ordine cambia poco (in comune da 8,9 a 9,2 su 10).
+- Il piccolo peggioramento viene dallo slittamento misurato, che sui giorni di Bitunix fa la Simulazione un po' più prudente del Reale (somma 18,0 contro 24,3).
+
+### Fortuna o qualcosa da spiegare?
+
+**Bitget:**
+- **Nessun errore sistematico rimasto:** Reale meno nuova Simulazione fa in media −0,44 punti al giorno, t −0,2. La vecchia era a −2,1 al giorno a favore della Simulazione.
+- **Dispersione:** 6,6 punti al giorno, contro i circa 3,1 che si aspetterebbero dalla sola esecuzione (71 trade uguali, scarto per trade 2,0%, 10 trade da metà capitale).
+- **Senza il 1/12** la dispersione scende a circa 4 punti, vicina al rumore dell'esecuzione. Il resto si spiega con il Reale lento prima del 1/12.
+- **Resta da spiegare un caso, e ha una causa precisa:** l'apertura e la lettura al secondo del 1/12.
+
+**Bitunix:**
+- Dispersione 2,3 punti al giorno (14 giorni con il registro), contro circa 1,7 dalla sola esecuzione.
+- Media +0,44, t 0,7: **nei limiti della fortuna.**
+
+**Prima del 1/12 su Bitget** la nuova fa in media 2,5 punti al giorno meglio del Reale (t −1,8, al limite). È coerente con il Reale lento in lettura di quei giorni, che costava più dello slittamento misurato medio.
+
+**Campione:** con gli ordini in parallelo ci sono solo 2 giorni di Reale. I prossimi giorni diranno se la Simulazione nuova resta vicina al Reale. Il confronto serale lo calcola da solo ogni sera.
 
 ## Come rifare l'analisi
 

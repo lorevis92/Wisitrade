@@ -360,6 +360,22 @@ export async function historyTrades(perp, { startTime, endTime } = {}) {
   })).sort((a, b) => (a.at || 0) - (b.at || 0))
 }
 
+// Scambi pubblici di un perpetuo tra startTime e endTime (ms), in ordine di tempo: { px, ts }. Bitget li tiene ~90 giorni
+// e ne dà al massimo 1000 per richiesta (dal più recente): si va indietro a pagine. Solo dati (docs/reale-vs-simulazione.md).
+export async function fills(perp, startTime, endTime, { maxPages = 40 } = {}) {
+  const out = [], seen = new Set()
+  let end = endTime
+  for (let p = 0; p < maxPages; p++) {
+    const d = await pub('/api/v2/mix/market/fills-history', { symbol: perp, productType: PT, limit: 1000, startTime, endTime: end })
+    const list = Array.isArray(d) ? d : []
+    for (const x of list) if (!seen.has(x.tradeId)) { seen.add(x.tradeId); out.push({ px: +x.price, ts: +x.ts }) }
+    if (list.length < 1000) return out.sort((a, b) => a.ts - b.ts)
+    end = Math.min(...list.map(x => +x.ts)) - 1
+    if (end < startTime) break
+  }
+  return out.sort((a, b) => a.ts - b.ts)
+}
+
 export const roundQty = (qty, precision) => { const f = 10 ** precision; return Math.floor(qty * f + 1e-9) / f }
 
 export const bitget = {
@@ -387,7 +403,7 @@ export const bitget = {
     openPositions, pendingOrders, leverageMarginMode, setIsolated, setLeverage, setOneWay, openMarket, placeStopLoss,
     pendingStopLoss, modifyStopLoss, cancelStopLoss, closePosition, closePartial,
   },
-  positionHistory, historyTrades, tpslHistory: null, roundQty,
+  positionHistory, historyTrades, tpslHistory: null, roundQty, fills,
   // titolo non accettato via API da Bitget (prodotto, regione o verifica dell'identità): si esclude per qualche giorno
   isApiReject: msg => /not support.*api|does not support|symbol.*(not (exist|open|support|available))|restricted|not allowed|region|jurisdiction|compliance|kyc|identity/i.test(String(msg || '')),
 }

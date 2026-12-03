@@ -197,6 +197,16 @@ function SimSetup({ r }) {
   )
 }
 
+// Come sono stati messi in fila i segnali di un giorno (docs/reale-vs-simulazione.md): ordine vero dai dati al secondo
+// (scambi di Bitget o registro del controllo veloce del Reale) o ordine della lista dove i dati mancano
+function orderInfo(o) {
+  if (!o || !o.n) return { k: 'nessuno', label: '—', title: 'nessun segnale' }
+  if (o.src === 'lista' || !o.known) return { k: 'lista', label: 'lista', title: 'dati al secondo mancanti: segnali dello stesso minuto in fila per ordine della lista' }
+  const src = o.src === 'scambi' ? 'scambi' : 'registro del Reale'
+  if (o.known < o.n) return { k: 'parte', label: `vero in parte (${o.known}/${o.n})`, title: `istante vero del superamento della soglia per ${o.known} segnali su ${o.n} (${src}); gli altri in fila per lista` }
+  return { k: 'vero', label: `vero · ${src}`, title: `segnali in fila per l'istante vero del superamento della soglia (${src})` }
+}
+
 function Results({ r, onTrade }) {
   const [shown, setShown] = useState(100)
   const [sym, setSym] = useState('')
@@ -250,15 +260,21 @@ function Results({ r, onTrade }) {
       </div>
 
       <div className="lab section-title">Giorno per giorno · {days.length} giorni con operazioni</div>
+      {(() => {
+        const c = { vero: 0, parte: 0, lista: 0 }
+        for (const d of r.daily) { const k = orderInfo(d.order).k; if (k in c) c[k]++ }
+        return (c.vero + c.parte + c.lista) ? <div className="note" style={{ margin: '0 0 8px' }}>Ordine dei segnali dello stesso minuto: {c.vero} giorni con l'ordine vero{c.parte ? `, ${c.parte} in parte` : ''}, {c.lista} con l'ordine della lista (dati al secondo mancanti)</div> : null
+      })()}
       {days.length ? (
         <div className="table-wrap">
           <table className="tbl">
-            <thead><tr><th>Giorno</th><th>Operazioni</th><th>Vinte</th><th>Risultato</th><th>%</th><th className="barcol"></th></tr></thead>
+            <thead><tr><th>Giorno</th><th>Operazioni</th><th>Vinte</th><th>Risultato</th><th>%</th><th>Ordine</th><th className="barcol"></th></tr></thead>
             <tbody>{days.map(d => (
               <tr key={d.day}>
                 <td>{dayFmt(d.day, { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit' })}</td><td>{d.n}</td><td>{d.wins} su {d.n}</td>
                 <td className={d.pnl >= 0 ? 'up' : 'down'}>{fmtSigned(d.pnl)} USDT</td>
                 <td className={d.pnl >= 0 ? 'up' : 'down'}>{d.pct !== null ? `${fmtSigned(d.pct)}%` : '—'}</td>
+                {(() => { const o = orderInfo(d.order); return <td title={o.title} style={{ color: o.k === 'vero' ? 'var(--text)' : o.k === 'lista' ? 'var(--warn)' : 'var(--text-sec)', whiteSpace: 'nowrap', fontSize: 12 }}>{o.label}</td> })()}
                 <td className="barcol"><div className="dbar" style={{ width: `${Math.max(3, Math.abs(d.pnl) / maxAbs * 100)}%`, background: d.pnl >= 0 ? 'var(--long)' : 'var(--short)' }} /></td>
               </tr>
             ))}</tbody>

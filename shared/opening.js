@@ -179,7 +179,9 @@ export function sizing(settings, platformBalance, dedicatedNow) {
 }
 
 // Percorso dentro una candela come su TradingView: se l'apertura è più vicina al massimo O→H→L→C, altrimenti O→L→H→C
-export const pathOf = b => (Math.abs(b.h - b.o) < Math.abs(b.l - b.o) ? [b.o, b.h, b.l, b.c] : [b.o, b.l, b.h, b.c])
+// percorso dentro la candela: prima l'estremo più vicino all'apertura. Nella Simulazione, dove ci sono i dati al secondo
+// dell'apertura (shared/secs.js), la candela porta già il percorso vero (b.path); le candele del Reale non lo hanno mai.
+export const pathOf = b => b.path || (Math.abs(b.h - b.o) < Math.abs(b.l - b.o) ? [b.o, b.h, b.l, b.c] : [b.o, b.l, b.h, b.c])
 
 // Livello di uscita attuale. Finché il guadagno è sotto mezza unità resta lo stop loss;
 // poi lo stop segue il prezzo (mai peggio dello stop loss) e la protezione guadagno blocca la quota scelta.

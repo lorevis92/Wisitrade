@@ -19,9 +19,11 @@ import { adapter } from './exchanges/index.js'
 import { EX_LIST, DEFAULT_EX, liveKey, kindOf, exSuffix, prepDay } from '../shared/venues.js'
 import { brakeKey, skipKey, closecostKey } from './strategy.js'
 import { REC_V, prepSnap, exitRec, histSnap, dayEvents } from './record.js'
-import { updateLiveSlip, slipKey } from './slippage.js'
+import { updateLiveSlip, slipKey, loadLiveSlip, slipValues } from './slippage.js'
+import { loadOrderData } from './secs.js'
 
-export const CMP_V = 1
+// 2: Simulazione con lo slittamento misurato del Reale e con l'ordine vero dei segnali (docs/reale-vs-simulazione.md)
+export const CMP_V = 2
 export const FIRST_DAY = '2026-11-09' // primo giorno del Reale
 const modesOf = ex => [liveKey(ex)] // conto del Reale dell'exchange
 export const cmpKey = (ex, day) => `cmp${exSuffix(ex)}:${day}`
@@ -126,11 +128,15 @@ export async function compareDay(day, { t0 = Date.now(), budgetMs = 30000, write
   const mindex = {}
   for (const d of Object.keys(days)) { const x = indexOf(raw, d); if (x) mindex[d] = x }
   // risultati sotto 'live' per ogni exchange (stessa forma dei giorni già salvati)
-  const out = { v: CMP_V, day, ex, at: Date.now(), modes: {}, rebuilt, bitunix: bxDone }
+  // come la Simulazione della pagina: slittamento misurato nel Reale dell'exchange per tipo d'entrata e d'uscita, e ordine
+  // vero dei segnali dell'apertura dove ci sono i dati al secondo
+  const slipKinds = slipValues(await loadLiveSlip(ex))
+  const orderData = await loadOrderData(ex, day, day).catch(() => ({}))
+  const out = { v: CMP_V, day, ex, at: Date.now(), modes: {}, rebuilt, bitunix: bxDone, order: orderData[day] ? { src: orderData[day].src, n: Object.keys(orderData[day].syms).length } : { src: 'lista' } }
   for (const mode of modes) {
     const { s, from, mine, snap } = setup[mode]
     const cap = capitalFor(mode, s, snap, mine)
-    const r = runSimulation(days, s, { from: day, to: day, capital: cap.capital, limits, mindex, analysis: false, story: true })
+    const r = runSimulation(days, s, { from: day, to: day, capital: cap.capital, limits, mindex, analysis: false, story: true, slipKinds, orderData })
     out.modes[kindOf(mode)] = modeCompare({ mode, s, from, cap, r, mine, ev: events[mode] || {}, skips: skips?.[mode] || {} })
   }
   // Reale: posizioni aperte e chiuse subito (stop non accettato, margine non isolato): costo vero, fuori dai trade
@@ -221,7 +227,7 @@ function modeCompare({ mode, s, from, cap, r, mine, ev, skips }) {
   }
   return {
     settingsFrom: from, capital: num(cap.capital), capitalFrom: cap.from, symbols: s.symbols.length,
-    sim: { n: r.trades.length, pnl: num(r.net), pct: num(row?.pct ?? 0), limitEvents: r.limitEvents },
+    sim: { n: r.trades.length, pnl: num(r.net), pct: num(row?.pct ?? 0), limitEvents: r.limitEvents, order: row?.order || null },
     real: { n: closed.length, pnl: num(realPnl), pct: cap.capital > 0 ? num(realPnl / cap.capital * 100) : null },
     matched: both.length, onlySim: rows.filter(x => x.sim && !x.real).length, onlyReal: rows.filter(x => x.real && !x.sim).length,
     avg: { entryPct: avg(both.map(x => x.d.entryPct)), exitPct: avg(both.map(x => x.d.exitPct)), resPct: avg(both.map(x => x.d.resPct).filter(v => v !== null)), sameReason: both.filter(x => x.d.sameReason).length },

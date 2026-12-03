@@ -2,7 +2,8 @@
 // usate dal Reale (server/strategy.js, ogni minuto) e dalla Simulazione (runSimulation, sui dati archiviati).
 // Qui non c'è nessun accesso a database o a Bitunix: solo calcoli.
 import { sizing, pathOf, walk, exitReason, pnlOf, closeMinute, isTradingDay, HOLIDAYS, tierFor, liqPriceOf, stopPastLiq } from './opening.js'
-import { ny, weekdayOf } from './time.js'
+import { ny, weekdayOf, nyTs } from './time.js'
+import { crossSec, highFirst, SECS_FROM, SECS_MIN } from './secs.js'
 import { makeInfo, dayContext, tradeContext, tradeStates } from './analysis.js'
 
 export const MIN = 60000
@@ -282,7 +283,7 @@ export function runSimulation(days, s, opts) {
 // del giorno e i trade chiusi quel giorno; prima, durante la preparazione delle candele, { prep (0–1), day };
 // alla fine restituisce (return) lo stesso risultato di runSimulation.
 // Serve alla Simulazione in streaming (la sfera si muove mentre il calcolo gira): le regole e i risultati non cambiano.
-export function* simulationSteps(days, s, { from, to, capital, limits = {}, mindex = {}, cache = null, analysis = true, slipBy = null, story = false, minOrder = null, slipKinds = null, impact = null, maxNotional = null }) {
+export function* simulationSteps(days, s, { from, to, capital, limits = {}, mindex = {}, cache = null, analysis = true, slipBy = null, story = false, minOrder = null, slipKinds = null, impact = null, maxNotional = null, orderData = null }) {
   const slip0 = (s.slip || 0) / 100
   const slipOf = sym => (slipBy && slipBy[sym] !== undefined ? slipBy[sym] / 100 : slip0)
   const kPct = k => { const v = slipKinds?.[k]; return (typeof v === 'object' ? v?.pct : v) || 0 }
@@ -360,6 +361,28 @@ export function* simulationSteps(days, s, { from, to, capital, limits = {}, mind
     }
     const syms = Object.keys(today)
     if (!syms.length) continue
+    // ordine vero dell'apertura (docs/reale-vs-simulazione.md): dati al secondo dagli scambi (Bitget) o registro del controllo
+    // veloce del Reale (fast:first). Danno il percorso vero dentro le candele delle 9:30–9:34 (quale estremo prima: decide il
+    // lato quando una candela tocca tutte e due le soglie) e l'istante del superamento della soglia (ordine dei segnali dello
+    // stesso minuto). Senza dati: come prima (estremo più vicino prima, ordine della lista).
+    const od = orderData?.[day] || null
+    if (od) for (const sym of syms) {
+      const rec = od.syms?.[sym]
+      if (!rec) continue
+      today[sym] = today[sym].map(b => {
+        if (b.min < SECS_FROM || b.min >= SECS_FROM + SECS_MIN) return b
+        const hf = od.src === 'scambi' ? highFirst(rec, b.min)
+          : Math.floor((rec.at - nyTs(day, 0)) / MIN) === b.min ? rec.side > 0 : null
+        return hf === null ? b : { ...b, path: hf ? [b.o, b.h, b.l, b.c] : [b.o, b.l, b.h, b.c] }
+      })
+    }
+    const crossAt = (sym, sig) => {
+      const rec = od?.syms?.[sym]
+      if (!rec || !sig?.k) return null
+      if (od.src === 'registro') return rec.side === sig.side ? rec.at : null
+      const sec = crossSec(rec, sig.side, sig.entry)
+      return sec === null ? null : nyTs(day, SECS_FROM) + sec * 1000
+    }
     const mi = mindex[day] || null
     const ctxKey = day + '|' + s.symbols.join(',')
     const dctx = !analysis ? null : ctxKey in ctxC ? ctxC[ctxKey] : (ctxC[ctxKey] = dayContext(days, allDates, day, s.symbols, info))
@@ -380,10 +403,17 @@ export function* simulationSteps(days, s, { from, to, capital, limits = {}, mind
       if (sig.skip) { const why = sig.skip.replace(/^solo \d+ giorni.*/, 'storico insufficiente'); skips[why] = (skips[why] || 0) + 1; noteSkip(sym, sig, why); continue }
       const vb = volInBlock(s, sig, today[sym], prep)
       if (vb) { const why = vb.replace(/: \d.*/, ': sotto la soglia'); skips[why] = (skips[why] || 0) + 1; noteSkip(sym, sig, why); continue }
-      sigs.push({ sym, sig, prep, rank: signalRank(s, { sig, prep, bars: today[sym], idx: symOrder[sym] }) })
+      sigs.push({ sym, sig, prep, rank: signalRank(s, { sig, prep, bars: today[sym], idx: symOrder[sym] }), at: crossAt(sym, sig) })
     }
-    // per minuto del segnale, poi secondo la regola di scelta (a parità: ordine della lista)
-    sigs.sort((a, b) => bySignal(a, b) || symOrder[a.sym] - symOrder[b.sym])
+    // per minuto del segnale; nello stesso minuto per istante vero del superamento della soglia (come il Reale, che dà i posti
+    // a chi arriva prima), i segnali senza dati al secondo dopo; poi la regola di scelta (a parità: ordine della lista)
+    const atKey = x => (x.at === null || x.at === undefined ? Infinity : x.at)
+    sigs.sort((a, b) => a.sig.k.t - b.sig.k.t || (atKey(a) === atKey(b) ? 0 : atKey(a) < atKey(b) ? -1 : 1) || a.rank - b.rank || symOrder[a.sym] - symOrder[b.sym])
+    // come sono stati messi in fila i segnali di questo giorno: con l'ordine vero (tutti con l'istante), in parte o con la lista
+    // (con gli scambi i dati coprono solo le 9:30–9:34: si contano i segnali di quei minuti, quando i posti si riempiono)
+    const inWin = od?.src === 'scambi' ? sigs.filter(x => x.sig.k.min < SECS_FROM + SECS_MIN) : sigs
+    const known = inWin.filter(x => x.at !== null && x.at !== undefined).length
+    const dayOrder = { src: od?.src || 'lista', known, n: inWin.length }
 
     const byMin = {}
     for (const sym of syms) {
@@ -514,6 +544,7 @@ export function* simulationSteps(days, s, { from, to, capital, limits = {}, mind
       const pnl = dayTrades.reduce((a, t) => a + t.pnl, 0)
       dayRows.push({ day, n: dayTrades.length, wins: dayTrades.filter(t => t.pnl > 0).length, pnl, pct: startBal > 0 ? pnl / startBal * 100 : null, balance, ctx })
     } else dayRows.push({ day, n: 0, wins: 0, pnl: 0, pct: 0, balance, ctx })
+    dayRows.at(-1).order = dayOrder
     if (story) dayRows.at(-1).skipped = daySkips
     yield { row: dayRows.at(-1), trades: dayTrades }
   }
