@@ -314,3 +314,175 @@ Le simulazioni usano `simulationSteps` (shared/engine.js) con:
 - per «tutti i segnali»: `maxPos` 0, freno e limite giornaliero spenti.
 
 Il Reale viene da `wt_positions` (risultato vero, `exchange.slip`, `exchange.timing`) e dal confronto serale (`cmp:` versione 2).
+
+---
+
+# Approfondimento del 5/12
+
+**Solo analisi:** nessuna regola né comportamento del Reale o della Simulazione è cambiato.
+
+## In breve
+
+- **I risultati positivi di prima e lo zero di oggi non si contraddicono:** misurano cose diverse.
+  - Il +28,6% era un solo mese (27/10–27/11), il migliore.
+  - Il +185 erano i 10 trade presi al giorno fino al 30/11.
+  - Lo zero (−0,05%) è la media di **tutti** i segnali fino al 4/12.
+- **Il numero affidabile per il Reale Bitunix:** i trade presi con le regole di oggi fanno tra +0,02% e +0,05% per trade dopo i costi, con t tra 0,4 e 0,9. **Non si distinguono da zero.**
+- **Nessun filtro sui titoli migliora in modo credibile, né su Bitunix né su Bitget,** verificato su un periodo separato:
+  - su Bitunix il migliore nel periodo di scelta è tenere tutti i titoli;
+  - su Bitget tutte le soglie restano in perdita anche nella verifica, quindi la soglia migliore nel periodo di scelta non regge.
+- **Il 3/12 su Bitget il freno ha chiuso 3 posizioni nel Reale e non nella Simulazione** perché la Simulazione salvata quella sera aveva preso titoli diversi.
+  - **Causa:** un difetto del confronto serale, spiegato nella sezione 3.
+  - **Rifatta con i dati giusti,** la Simulazione prende gli stessi 10 titoli del Reale e fa −6,94% contro −8,15%.
+  - **Il freno nella Simulazione non scatta lo stesso:** i trade chiusi prima delle 11:47 nel Reale sono andati 1,8 punti peggio, per entrate e uscite più care sui titoli che corrono all'apertura.
+
+## 1. Perché prima Bitunix risultava positivo
+
+| Analisi | Cosa misura | Periodo | Risultato |
+|---|---|---|---:|
+| docs/regole-strategia.md | regole del Reale, interesse composto su 300 USDT | 27/10–27/11, **23 giorni** | +28,6% |
+| docs/analisi-30-novembre.md | 10 trade presi al giorno, 150 USDT per trade | 9/3–30/11, 181 giorni | +185 USDT (+0,077% per trade) |
+| oggi, stessi trade presi | come sopra, costi misurati di oggi, ordine di arrivo | 13/3–30/11 | +119 USDT (+0,050% per trade, t 0,9) |
+| oggi, trade presi fino al 4/12 | come sopra, con i primi 4 giorni di dicembre | 13/3–4/12 | +55 USDT (+0,022% per trade, t 0,4) |
+| oggi, tutti i segnali | nessun limite di posti | 13/3–30/11 | −84 USDT (−0,027% per trade) |
+| oggi, tutti i segnali fino al 4/12 | come sopra | 13/3–4/12 | −0,047% per trade (t −1,0) |
+| oggi, trade presi, solo i giorni dal 27/10 al 27/11 | | 23 giorni | +87 USDT (+0,25% per trade, t 1,6) |
+
+**Le differenze:**
+1. **Periodo:**
+   - il +28,6% viene da un mese solo, quello andato meglio: +0,25% per trade, oltre 5 volte la media dell'anno;
+   - i primi 4 giorni di dicembre da soli tolgono 64 USDT ai trade presi.
+2. **Popolazione:**
+   - con il limite di 10 al giorno e l'ordine della lista (o di arrivo), i trade presi sono un po' migliori di tutti i segnali: +0,09 per trade, t 2,3, sezione 2 sopra;
+   - tutti i segnali stanno sotto lo zero, i presi un poco sopra.
+3. **Costi:**
+   - lo slittamento misurato si ricalcola ogni sera sugli ultimi 30 trade di ogni tipo; oggi è 0,18% dalla soglia in entrata, 0,09% per le uscite a candela, 0,01% alla chiusura;
+   - con gli stessi trade e lo stesso periodo il risultato scende da +185 a +119: è la parte dovuta a costi d'uscita ricalcolati, ordine di arrivo dal 12/11 e archivio ricaricato. Senza i valori di allora non si può dividere esattamente.
+4. **Regole e titoli:** uguali (impostazioni del Reale, 32 titoli).
+
+**Quale considerare:**
+- I numeri sono tutti giusti, ma per decidere conta quello sul periodo più lungo, con i costi di oggi e sui trade che il Reale prende davvero: **+0,02–0,05% per trade, statisticamente zero.**
+- Il +28,6% descrive un mese, non la strategia.
+
+## 2. Filtri sui titoli: scelti su un periodo, verificati su un altro
+
+**Metodo:**
+- La regola si sceglie sui primi due terzi dei giorni e si verifica sull'ultimo terzo, senza ritoccarla.
+  - **Bitunix:** scelta dal 13/3 all'09/09/2026 escluso, verifica dall'09/09/2026 al 4/12.
+  - **Bitget:** scelta dal 1/12/2025 al 05/08/2026 escluso, verifica dal 05/08/2026 al 4/12.
+- **Liquidità all'apertura:** mediana, nei soli giorni di scelta, del controvalore medio al minuto 9:30–9:44 di ogni titolo nell'archivio dell'exchange.
+- Simulazione come il Reale: 10 posti, freno, ordine di arrivo dove c'è, slittamento misurato.
+- Valori per trade in % della posizione; al giorno in punti del capitale; calo massimo in punti.
+
+**Bitunix: soglia di liquidità**
+
+| Regola | Titoli | Scelta: per trade · al giorno (t) · calo | Verifica: per trade · al giorno (t) · calo | Tutti i segnali dei titoli tenuti, verifica |
+|---|---:|---:|---:|---:|
+| liquidità ≥ 0 USDT/min (tutti) | 32 | +0,029% · +0,12 (+0,4) · 38 | +0,012% · +0,06 (+0,1) · 29 | −0,041% |
+| liquidità ≥ 2.000 USDT/min | 24 | +0,004% · +0,02 (+0,1) · 40 | +0,004% · +0,02 (+0,0) · 24 | −0,046% |
+| liquidità ≥ 5.000 USDT/min | 19 | −0,011% · −0,04 (−0,1) · 48 | −0,025% · −0,10 (−0,2) · 26 | −0,077% |
+| liquidità ≥ 10.000 USDT/min | 13 | −0,018% · −0,05 (−0,2) · 52 | −0,014% · −0,05 (−0,1) · 25 | −0,031% |
+| liquidità ≥ 20.000 USDT/min | 9 | −0,037% · −0,07 (−0,3) · 49 | −0,056% · −0,14 (−0,4) · 28 | −0,054% |
+| liquidità ≥ 50.000 USDT/min | 7 | −0,074% · −0,12 (−0,6) · 47 | +0,000% · +0,00 (+0,0) · 17 | +0,002% |
+
+**Bitget: soglia di liquidità**
+
+| Regola | Titoli | Scelta: per trade · al giorno (t) · calo | Verifica: per trade · al giorno (t) · calo | Tutti i segnali dei titoli tenuti, verifica |
+|---|---:|---:|---:|---:|
+| liquidità ≥ 0 USDT/min (tutti) | 111 | −0,346% · −1,55 (−4,0) · 264 | −0,174% · −0,87 (−1,3) · 119 | −0,356% |
+| liquidità ≥ 300 USDT/min | 83 | −0,346% · −1,55 (−4,0) · 264 | −0,230% · −1,15 (−1,9) · 138 | −0,376% |
+| liquidità ≥ 1.000 USDT/min | 68 | −0,312% · −1,39 (−3,5) · 255 | −0,182% · −0,91 (−1,5) · 129 | −0,357% |
+| liquidità ≥ 3.000 USDT/min | 54 | −0,328% · −1,42 (−3,5) · 241 | −0,251% · −1,26 (−2,2) · 149 | −0,379% |
+| liquidità ≥ 10.000 USDT/min | 34 | −0,364% · −1,43 (−4,1) · 243 | −0,286% · −1,43 (−2,2) · 171 | −0,415% |
+| liquidità ≥ 30.000 USDT/min | 21 | −0,483% · −1,58 (−5,6) · 269 | −0,317% · −1,45 (−2,9) · 138 | −0,415% |
+
+**Costo d'entrata vero per titolo.** Si misura solo nel Reale, dal 9/11. Per non verificare sugli stessi dati, la regola si sceglie sui costi del Reale e si verifica sui mesi **prima** del Reale (Bitunix dal 13/3, Bitget dal 1/12/2025 all'8/11).
+
+**Bitunix**
+
+| Regola | Titoli tolti | Prima del Reale: per trade · al giorno | Tutti i segnali, prima del Reale |
+|---|---|---:|---:|
+| nessuna | — | +0,044% · +0,19 | — |
+| costo d'entrata vero ≤ 0,3% | ASTS, BNC | +0,030% · +0,13 | — |
+| costo d'entrata vero ≤ 0,2% | AMD, BABA, ARM, ASTS, BNC | −0,011% · −0,05 | — |
+| costo d'entrata vero ≤ 0,15% | AMD, COIN, BABA, ARM, SNDK, CRCL, SKHY, ASTS, BNC, USAR | −0,151% · −0,49 | — |
+
+**Bitget**
+
+| Regola | Titoli tolti | Prima del Reale: per trade · al giorno | Tutti i segnali, prima del Reale |
+|---|---|---:|---:|
+| nessuna | — | −0,338% · −1,56 | — |
+| costo d'entrata vero ≤ 0,8% | CBRS, SHAZ, CRDO, CYPH, ALAB, DJT, CRML, FLNC | −0,290% · −1,34 | — |
+| costo d'entrata vero ≤ 0,6% | BE, CBRS, SHAZ, CRDO, TTWO, CYPH, ALAB, ONDS, DJT, CRML, FLNC, HPE | −0,278% · −1,29 | — |
+| costo d'entrata vero ≤ 0,45% | BE, NBIS, AXTI, CBRS, BSP, SHAZ, CRDO, TTWO, CYPH, ALAB, ONDS, IONQ, DJT, CRML, FLNC, HPE | −0,366% · −1,69 | — |
+
+**Limite:** la Simulazione dà a tutti i titoli lo stesso slittamento misurato. Togliere i titoli cari migliora il risultato vero anche per il costo risparmiato:
+- **Bitget:** circa 0,2–0,25 punti sulle loro entrate (0,63% sui poco liquidi contro 0,50% di media);
+- **Bitunix:** circa 0,04–0,1.
+- Anche contando questo, i numeri sopra non cambiano segno.
+
+**Cosa dicono:**
+- **Bitunix:**
+  - nel periodo di scelta la regola migliore è **tenere tutti i 32 titoli**: ogni soglia di liquidità peggiora il risultato;
+  - nella verifica tutte le varianti stanno tra −0,06% e +0,01% per trade, cioè zero;
+  - togliere i titoli con l'entrata più cara (ASTS, BNC, poi AMD, BABA, ARM…) peggiora i mesi prima del Reale: i titoli cari non erano i peggiori.
+  - **Nessun filtro migliora in modo credibile.**
+- **Bitget:**
+  - nel periodo di scelta la soglia migliore è 1.000 USDT al minuto: −1,39 punti al giorno contro −1,55;
+  - nella verifica fa −0,91 contro −0,87 senza soglia: il vantaggio sparisce, è adattamento al passato;
+  - le soglie alte, che in docs/slittamento-entrata.md sembravano aiutare, peggiorano. Quella analisi aveva dato ai titoli liquidi uno slittamento più basso (0,35% contro 0,75%); qui il costo è uguale per tutti, quindi resta solo l'effetto dei titoli scelti, che è negativo;
+  - togliere i titoli con l'entrata più cara aiuta un poco nei mesi prima del Reale (da −1,56 a −1,29/−1,34 al giorno, più il costo risparmiato), ma resta molto in perdita.
+  - **Su Bitget nessun filtro sui titoli porta la strategia sopra lo zero.**
+
+## 3. Il 3/12 su Bitget: freno nel Reale, non nella Simulazione
+
+**Il Reale:**
+- 10 posizioni aperte tra 9:30:01 e 9:30:11 (NOW, HUT, IONQ, MSTR, SNDK, COIN, BSP, CRM, ASTS, AAOI).
+- Alle 11:47:16 la perdita del giorno arriva a −5,06 USDT, cioè −8,06% del capitale di 62,86: oltre il freno dell'8%.
+  - Trade chiusi: −1,28; aperti: BSP, ASTS e AAOI a −3,78.
+- Il freno chiude AAOI (−7,25%), BSP (−4,53%) e ASTS (−0,52%). Giornata −8,15%.
+
+**La Simulazione salvata quella sera (−3,13%) aveva preso 6 titoli diversi:** CYPH, USAR, CBRS, WDC, CRCL e BE, quasi tutti in guadagno. Senza COIN, CRM e IONQ (in perdita nel Reale) non è mai arrivata a −8%.
+
+**Perché titoli diversi: un difetto del confronto serale.**
+- Il confronto di Bitget del 3/12 è stato calcolato alle 16:39 di New York.
+- In quel momento il raccoglitore degli scambi al secondo (stesso giro del controllo ogni minuto, dopo il confronto) aveva salvato solo 2 titoli su 111; il giorno è stato completato alle 16:43.
+- `loadOrderData` usa gli scambi appena ce n'è uno, e non passa al registro del Reale (che c'era). Così 47 segnali su 49 sono stati messi in fila per lista.
+- **Lo stesso il 4/12:** calcolato alle 16:39, scambi completi alle 16:42, simulazione −1,05%.
+- Il confronto non si rifà da solo, perché la versione è già quella nuova.
+- **Correzione proposta (non applicata, era richiesta solo l'analisi):**
+  1. in `loadOrderData` usare gli scambi solo per i giorni completi (`done`), altrimenti il registro;
+  2. nel confronto serale aspettare gli scambi del giorno, come già si aspetta l'archivio;
+  3. rifare i confronti di Bitget del 3/12 e del 4/12.
+- La pagina della Simulazione ha lo stesso problema solo nei minuti in cui il giorno di oggi si sta riempiendo, dopo le 16:35 di New York.
+
+**Rifatta con gli scambi completi:**
+- la Simulazione prende **gli stessi 10 titoli del Reale** e fa **−6,94%**;
+- il freno non scatta. Gli stessi trade chiusi prima delle 11:47 rendono di più nella Simulazione:
+
+| Titolo | Reale | Simulazione | Differenza |
+|---|---:|---:|---|
+| IONQ long | −1,03% (entrata 31,75, uscita 9:31) | +1,08% (entrata 31,57) | entrata 0,6% più cara nel Reale, uscita al primo ritracciamento |
+| CRM short | −1,54% (entrata 170,25) | +0,44% (entrata 170,09) | uscita alle 9:33 a 172,67 nel Reale |
+| SNDK long | +0,16% | +1,18% | uscita «nessuna conferma» alle 9:45 nel Reale, ritracciamento alle 9:38 nella Simulazione |
+| HUT short | +1,37% | −0,06% | qui meglio il Reale |
+| NOW, MSTR, COIN | +0,47 / +1,30 / −4,90 | +0,69 / +1,16 / −5,01 | simili |
+
+- **Trade chiusi prima delle 11:47:** circa −2,0 punti nel Reale contro circa −0,3 nella Simulazione. Con le posizioni ancora aperte la Simulazione è rimasta sopra −8%; AAOI è uscita allo stop alle 11:50 (−8,39%).
+- **Il freno ha aiutato il Reale:** AAOI −7,25% invece di −8,39% allo stop, ASTS −0,52% invece di −1,13% a fine giornata; BSP invece costa un po' (−4,53% contro −3,77% a fine giornata). In tutto circa +0,5 punti per il Reale.
+- **Soglie, orario e dati del freno sono gli stessi:** 8% del capitale del giorno, prezzi al minuto nella Simulazione, al minuto nel Reale.
+- **La differenza del giorno (−8,15 contro −6,94) è esecuzione:** entrate più care di 0,2–0,6% sui titoli che corrono nei primi secondi, e uscite al prezzo eseguito invece che alla chiusura della candela.
+
+## 4. Cosa è dimostrato e cosa no
+
+**Dimostrato:**
+- **Bitget, con i costi misurati:** la strategia perde con qualunque soglia di liquidità e anche togliendo i titoli più cari, nel periodo di scelta (t da −3,5 a −5,6) e nella verifica (t da −1,3 a −2,9).
+- **Nessun filtro sui titoli migliora in modo credibile** su un periodo separato: le differenze tra soglie sono piccole e cambiano verso tra scelta e verifica.
+- **Il +28,6% era un mese favorevole,** non la media: lo stesso mese oggi dà +0,25% per trade, contro +0,02–0,05% sull'anno.
+- **Il 3/12 su Bitget:** con i dati giusti la Simulazione prende gli stessi titoli del Reale; la differenza che resta è esecuzione. Il confronto salvato era sbagliato per il difetto descritto, che vale anche per il 4/12.
+
+**Non dimostrato:**
+- **Che Bitunix guadagni o perda:** sui trade presi +0,02–0,05% per trade, t sotto 1.
+  - Per distinguere un vantaggio di 0,05% per trade con una deviazione di circa 2% servirebbero circa 6.000 trade, cioè circa 2 anni e mezzo a 10 al giorno.
+- **Effetto della liquidità sui costi veri per titolo:** misurato su 20–110 entrate per gruppo, solo dal 9/11.
+- **Le regole sui costi d'entrata per titolo:** si basano su 2–10 entrate per titolo; un titolo può risultare caro per caso.
