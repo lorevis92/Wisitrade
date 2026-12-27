@@ -2,16 +2,16 @@
 // apertura delle 9:30 e soglia del segnale, stop (iniziale, come si è spostato, finale), livello più vicino, liquidazione.
 // Nel Reale anche prezzo del segnale e prezzo eseguito sull'exchange del conto, con slittamento e ritardo. Le posizioni aperte si
 // aggiornano da sole. Solo lettura: non cambia niente nella logica della strategia.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { EXCHANGES } from '@shared/venues.js'
-import { createChart, CandlestickSeries, HistogramSeries, LineSeries, createSeriesMarkers, LineStyle, CrosshairMode } from 'lightweight-charts'
+import ChartFrame, { LineKeys } from './ChartFrame.jsx'
+import Sheet from './Sheet.jsx'
+import { load as recall, save } from '../lib/store.js'
+import { C } from '../lib/theme.js'
 import { get, fmtPrice, fmtSigned } from '../lib/api.js'
 import { exitLevel } from '@shared/opening.js'
 import { dayFmt, hm } from './StrategyForm.jsx'
-import { attachTip } from './chartTip.js'
 
-const C = { up: '#00E5C7', down: '#FF5C7A', warn: '#F5B83D', grid: '#121826', text: '#6B7590', line: '#9AA6C2', open: '#6B7590' }
-const tzShift = t => Math.floor(t / 1000) - new Date(t).getTimezoneOffset() * 60
 const REFRESH_MS = 20000
 const hms = t => (t ? new Date(t).toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—')
 // slittamento per lato in %: negativo = peggio per te
@@ -30,9 +30,11 @@ function stopPath(p, s, bars, from, to) {
   return { init, path: out }
 }
 
+// linee spente di base: si accendono dalle voci sotto il grafico (scelta ricordata sul dispositivo)
+const DAY_OFF = ['open', 'thr', 'level', 'liq', 'half', 'sig']
+
 export default function PositionChart({ id, onClose }) {
-  const box = useRef(null)
-  const range = useRef(null)
+  const [off, setOff] = useState(() => recall('dayChartOff', DAY_OFF))
   const [data, setData] = useState(null)
   const [err, setErr] = useState(null)
 
@@ -64,78 +66,37 @@ export default function PositionChart({ id, onClose }) {
   const entryAt = p ? (p.entry_bar ?? p.opened_at) : null
   const sp = p && s && bars?.length ? stopPath(p, s, bars, Math.floor(entryAt / 60000) * 60000, open ? Date.now() : p.closed_at) : null
 
-  useEffect(() => {
-    if (!box.current || !bars?.length || !p || !s) return
-    const chart = createChart(box.current, {
-      autoSize: true,
-      layout: { background: { color: 'transparent' }, textColor: C.text, fontFamily: 'DM Mono, monospace', fontSize: 11, attributionLogo: true },
-      grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
-      crosshair: { mode: CrosshairMode.Normal },
-      rightPriceScale: { borderColor: '#1C2233' },
-      timeScale: { borderColor: '#1C2233', timeVisible: true, secondsVisible: false, rightOffset: 2 },
-      handleScale: { pinch: true, mouseWheel: true, axisPressedMouseMove: true },
-      handleScroll: { horzTouchDrag: true, vertTouchDrag: false, mouseWheel: true, pressedMouseMove: true },
-    })
-    const t = bars.map(b => tzShift(b.t))
-    const main = chart.addSeries(CandlestickSeries, { upColor: C.up, downColor: C.down, borderVisible: false, wickUpColor: C.up, wickDownColor: C.down, priceLineVisible: open, lastValueVisible: open })
-    main.setData(bars.map((b, i) => ({ time: t[i], open: b.o, high: b.h, low: b.l, close: b.c })))
-    const vol = chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false }, 1)
-    vol.setData(bars.map((b, i) => ({ time: t[i], value: b.v, color: b.c >= b.o ? 'rgba(0,229,199,0.35)' : 'rgba(255,92,122,0.35)' })))
-    chart.panes()[1]?.setHeight(60)
-
-    const long = p.side > 0
-    const pl = (price, color, title, style = LineStyle.Dashed) => price && main.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, title, axisLabelVisible: true })
-    pl(p.open_price, C.open, 'apertura 9:30', LineStyle.Dotted)
-    pl(thr, C.line, 'soglia', LineStyle.Dashed)
-    pl(p.entry, long ? C.up : C.down, 'entrata', LineStyle.Solid)
-    if (!open) pl(p.exit, p.pnl >= 0 ? C.up : C.down, 'uscita')
-    if (sp) pl(sp.init, C.down, 'stop iniziale', LineStyle.Dotted)
-    if (sp && Math.abs(p.init_stop - sp.init) > p.unit * 0.01) pl(p.init_stop, C.warn, 'stop finale', LineStyle.Dotted)
-    if (live && ex.sl && sp && Math.abs(ex.sl - sp.init) > p.unit * 0.01) pl(ex.sl, C.down, `stop ${exName}`, LineStyle.SparseDotted)
-    if (p.level?.p) pl(p.level.p, C.line, p.level.t, LineStyle.Dotted)
-    if (p.liq_price > 0) pl(p.liq_price, C.down, 'liquidazione', LineStyle.LargeDashed)
-    if (p.half_done && p.half_px) pl(p.half_px, C.warn, 'metà chiusa', LineStyle.Dashed)
-    if (live && slip.sigIn && Math.abs(slip.sigIn - p.entry) > 1e-9 && Math.abs(slip.sigIn - thr) > 1e-9) pl(slip.sigIn, C.line, 'segnale', LineStyle.SparseDotted)
-
-    // stop che segue il prezzo (ricostruito dalle candele)
-    if (sp?.path.length) {
-      const line = chart.addSeries(LineSeries, { color: C.warn, lineWidth: 1, lineStyle: LineStyle.Solid, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false })
-      const seen = new Set()
-      line.setData(sp.path.map(x => ({ time: tzShift(x.t), value: x.v })).filter(x => !seen.has(x.time) && seen.add(x.time)))
-    }
-
-    const barAt = ts => { let k = 0; for (let i = 0; i < bars.length; i++) if (bars[i].t <= ts) k = i; return t[k] }
-    const marks = [{ time: barAt(entryAt), position: long ? 'belowBar' : 'aboveBar', color: long ? C.up : C.down, shape: long ? 'arrowUp' : 'arrowDown', text: `${long ? 'LONG' : 'SHORT'} ${hm(p.opened_at)}` }]
-    if (!open && p.closed_at) marks.push({ time: barAt(p.closed_at), position: long ? 'aboveBar' : 'belowBar', color: p.pnl >= 0 ? C.up : C.down, shape: 'circle', text: `uscita ${hm(p.closed_at)}` })
-    createSeriesMarkers(main, marks.sort((a, b) => a.time - b.time))
-
-    // zoom: quello scelto da te (resta tra un aggiornamento e l'altro), altrimenti dal quarto d'ora prima dell'entrata a mezz'ora dopo l'uscita
-    if (range.current) chart.timeScale().setVisibleLogicalRange(range.current)
-    else {
-      const from = bars.findIndex(b => b.t >= p.opened_at - 15 * 60000)
-      const to = open ? -1 : bars.findIndex(b => b.t >= p.closed_at + 30 * 60000)
-      chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, from), to: to < 0 ? bars.length + 2 : to })
-    }
-    const onRange = r => { if (r) range.current = r }
-    chart.timeScale().subscribeVisibleLogicalRangeChange(onRange)
-    const offTip = attachTip(chart, box.current, bars, t) // ora di New York della candela al passaggio del mouse
-    return () => { offTip(); chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange); chart.remove() }
+  const side = p?.side > 0 ? C.long : C.short
+  const items = useMemo(() => {
+    if (!p || !s) return []
+    const near = (x, y) => Math.abs(x - y) <= p.unit * 0.01
+    const l = [
+      ['entry', p.entry, C.ivory, 'Entrata'], !open && ['exit', p.exit, p.pnl >= 0 ? C.long : C.short, 'Uscita'],
+      sp && ['stop', sp.init, C.short, 'Stop iniziale', true], sp && !near(p.init_stop, sp.init) && ['stopEnd', p.init_stop, C.warn, 'Stop finale', true],
+      live && ex.sl && sp && !near(ex.sl, sp.init) && ['slx', ex.sl, '#FF8FA8', `Stop ${exName}`, true], ['open', p.open_price, C.muted, 'Apertura 9:30', true], ['thr', thr, C.slate, 'Soglia', true],
+      p.level?.p && ['level', p.level.p, C.goldLight, p.level.t, true], p.liq_price > 0 && ['liq', p.liq_price, '#FF7A3D', 'Liquidazione'], p.half_done && p.half_px && ['half', p.half_px, C.gold, 'Metà chiusa', true],
+      live && slip.sigIn && !near(slip.sigIn, p.entry) && !near(slip.sigIn, thr) && ['sig', slip.sigIn, C.mine, 'Segnale', true],
+    ]
+    return l.filter(x => x && x[1] > 0).map(([id, price, color, label, dash]) => ({ id, price, color, label, dash, text: fmtPrice(price) }))
   }, [data]) // eslint-disable-line react-hooks/exhaustive-deps
+  const lines = useMemo(() => items.filter(l => !off.includes(l.id)), [items, off])
+  const layer = useMemo(() => {
+    if (!p || !bars?.length) return null
+    const dots = [{ t: Math.floor(entryAt / 60000) * 60000, up: p.side < 0, color: side }]
+    if (!open && p.closed_at) dots.push({ t: Math.floor(p.closed_at / 60000) * 60000, up: p.side > 0, color: p.pnl >= 0 ? C.long : C.short, hollow: true })
+    return { dots, paths: sp?.path.length ? [{ color: C.warn, pts: sp.path }] : [] } // stop che segue il prezzo, ricostruito dalle candele
+  }, [data]) // eslint-disable-line react-hooks/exhaustive-deps
+  // dal quarto d'ora prima dell'entrata a mezz'ora dopo l'uscita (o fino all'ultima candela)
+  const view = useMemo(() => (p ? { from: p.opened_at - 15 * 60000, to: open ? Infinity : p.closed_at + 30 * 60000 } : null), [data]) // eslint-disable-line react-hooks/exhaustive-deps
+  const last = bars?.at(-1)?.c || 0
 
   const slIn = live ? slipPct(p.side, slip.sigIn, slip.fillIn, false) : null
   const slOut = live ? slipPct(p.side, slip.sigOut, slip.fillOut, true) : null
   const delay = tm.fillAt && tm.signalAt ? (tm.fillAt - tm.signalAt) / 1000 : null
 
   return (
-    <div className="sheet-bg" onClick={onClose}>
-      <div className="sheet" onClick={e => e.stopPropagation()}>
-        <div className="row">
-          <div>
-            <b>{p?.symbol || '…'}</b> {p && <span className={`pill ${p.side > 0 ? 'long' : 'short'}`}>{p.side > 0 ? 'Long' : 'Short'}</span>}
-            {p && <span className="note"> {dayFmt(p.day, { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })} · Reale {exName}{open ? ' · aperta' : ''}</span>}
-          </div>
-          <button className="icon-btn" onClick={onClose} aria-label="Chiudi">✕</button>
-        </div>
+    <Sheet wide onClose={onClose} title={<>{p?.symbol || '…'} {p && <span className={`pill ${p.side > 0 ? 'long' : 'short'}`}>{p.side > 0 ? 'Long' : 'Short'}</span>}</>}
+      sub={p && `${dayFmt(p.day, { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })} · Reale ${exName}${open ? ' · aperta' : ''}`}>
         {p && (
           <>
             <div className="pos-grid mono" style={{ marginTop: 10 }}>
@@ -150,7 +111,7 @@ export default function PositionChart({ id, onClose }) {
               {p.liq_price > 0 ? ` · liquidazione ${fmtPrice(p.liq_price)}` : ''}
             </div>
             {live && (
-              <div className="pos-grid mono" style={{ marginTop: 8 }}>
+              <div className="pos-grid mono two">
                 <span>segnale {tm.src ? `(${tm.src})` : ''}<br /><b>{hms(tm.signalAt)}</b><br />{fmtPrice(slip.sigIn)}{slip.sigPx && Math.abs(slip.sigPx - slip.sigIn) > 1e-9 ? ` · letto ${fmtPrice(slip.sigPx)}` : ''}</span>
                 <span>eseguito su {exName}<br /><b>{hms(tm.fillAt)}</b><br />{fmtPrice(slip.fillIn)}</span>
                 <span>slittamento entrata<br /><b className={slIn === null ? '' : slIn < 0 ? 'down' : 'up'}>{slIn === null ? '—' : `${fmtSigned(slIn, 3)}%`}</b><br />ritardo {delay === null ? '—' : `${delay.toFixed(1)} s`}</span>
@@ -160,16 +121,13 @@ export default function PositionChart({ id, onClose }) {
             {live && (slip.fee !== null && slip.fee !== undefined) && <div className="note">commissioni vere di {exName} {Math.abs(slip.fee).toFixed(4)} USDT{slip.funding ? ` · funding ${slip.funding.toFixed(4)}` : ''} · slittamento: negativo = peggio per te</div>}
           </>
         )}
-        <div className="chart-box" ref={box} style={{ height: 340 }}>
-          {err && !data && <div className="empty">Grafico non disponibile: {err}</div>}
-          {!err && !data && <div className="empty">Carico le candele…</div>}
-          {data && !bars?.length && <div className="empty">Nessuna candela per questo giorno.</div>}
-        </div>
+        <ChartFrame volume tip now={open} bars={bars} dec={last >= 100 ? 2 : last >= 1 ? 3 : 5} layer={layer} lines={lines} view={view} viewKey={id} label="Candele della giornata"
+          empty={err && !data ? `Grafico non disponibile: ${err}` : data && !bars?.length ? 'Nessuna candela per questo giorno.' : null} />
+        <LineKeys items={items} off={off} onToggle={k => setOff(o => { const n = o.includes(k) ? o.filter(x => x !== k) : [...o, k]; save('dayChartOff', n); return n })} />
         <p className="note">
           Candele da 1 minuto del perpetual {exName} ({data?.source && data.source !== 'archivio' ? `da ${data.source}` : 'dall\'archivio'}), dalle 9:00 alle 16:30 di New York, orari in ora locale.
-          La linea arancione è lo stop che segue il prezzo, ricostruito dalle candele con le regole attuali della pagina Reale.
+          Pallino pieno = entrata, vuoto = uscita. La linea arancione è lo stop che segue il prezzo, ricostruito dalle candele con le regole attuali della pagina Reale.
         </p>
-      </div>
-    </div>
+    </Sheet>
   )
 }

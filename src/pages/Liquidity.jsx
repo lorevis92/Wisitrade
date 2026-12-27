@@ -1,16 +1,19 @@
 // Sezione Liquidità (solo Bitunix): l'app sorveglia range e livelli, avvisa a mossa fatta e suggerisce; decide Lorenzo.
 // Regole in docs/liquidita.md. Separata da Apertura USA. Indirizzi: ?tab=sorveglia|storico|guida|regole, ?s=TITOLO (&sig=, &t=).
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { get, post, fmtPrice, fmtUsd, fmtSigned, ago } from '../lib/api.js'
 import { load, save } from '../lib/store.js'
 import { currentSubscription, enablePush, syncSubscription, pushSupported, isIOS, isStandalone } from '../lib/push.js'
 import { useApp } from '../App.jsx'
-import { KINDS, KIND_LIST, GRADES, ADVICE, rangeInfo, TF_MS } from '@shared/liquidity.js'
+import Icon from '../components/Icon.jsx'
+import Table from '../components/Table.jsx'
+import { KINDS, KIND_LIST, GRADES, ADVICE, rangeInfo } from '@shared/liquidity.js'
 import LiqGuide from '../components/LiqGuide.jsx'
-import { TradePanel, OpenTrades, SignalCard } from '../components/LiqTrade.jsx'
+import { LiqPanel, OpenTrades, ENDED } from '../components/LiqTrade.jsx'
 const LiqChart = lazy(() => import('../components/LiqChart.jsx'))
 
+const keyOf = g => g && (g.id || `${g.t}|${g.kind}|${g.side}`) // come sigKey di LiqChart, che si scarica dopo
 const TABS = [['sorveglia', 'Sorveglio'], ['storico', 'Storico'], ['guida', 'Guida'], ['regole', 'Regole']]
 const short = s => s.replace(/USDT$/, '')
 const num = s => { const v = parseFloat(String(s).replace(',', '.')); return Number.isFinite(v) && v > 0 ? v : null }
@@ -21,7 +24,7 @@ function Gate({ onOk }) {
   const go = async e => { e.preventDefault(); setErr(null); save('adminCode', code.trim()); try { await get('/api/admin/check'); onOk() } catch (x) { save('adminCode', ''); setErr(x.message) } }
   return (
     <form className="card" onSubmit={go}>
-      <div className="lab">Liquidità · area privata</div>
+      <h1 className="page-title">Liquidità</h1>
       <p className="body">L'app sorveglia range e livelli su Bitunix e ti avvisa quando la mossa è fatta. Serve lo stesso codice di controllo della Strategia.</p>
       <div className="field"><input type="password" value={code} onChange={e => setCode(e.target.value)} placeholder="Codice di controllo" aria-label="Codice di controllo" autoComplete="current-password" /></div>
       <button className="btn" style={{ marginTop: 10 }} disabled={!code.trim()}>Entra</button>
@@ -55,7 +58,7 @@ function Gauge({ lo, hi, price, range }) {
 }
 function lastText(l) {
   if (!l) return 'Nessun evento finora'
-  return l.type === 'range' ? `Range riconosciuto ${ago(l.t)}` : `${KINDS[l.kind].label} ${l.side > 0 ? 'long' : 'short'}, voto ${l.grade}, ${ago(l.t)}`
+  return l.type === 'range' ? `Range riconosciuto ${ago(l.t)}` : `${KINDS[l.kind].label} ${l.side > 0 ? 'long' : 'short'}, voto ${l.grade}, ${l.done ? 'finito' : ago(l.t)}`
 }
 function WatchRow({ x, onOpen }) {
   const r = x.ranges.at(-1), up = x.zones.filter(z => z.side > 0 && z.lo > x.price).sort((a, b) => a.lo - b.lo)[0], dn = x.zones.filter(z => z.side < 0 && z.hi < x.price).sort((a, b) => b.hi - a.hi)[0]
@@ -85,15 +88,36 @@ function Finder({ pairs, onOpen }) {
 }
 
 // ---------- Grafico di un titolo ----------
+function SignalRow({ x, onOpen, sym = null }) {
+  return (
+    <button className="liq-sigrow" onClick={() => onOpen(x)}>
+      <i className={`${x.side > 0 ? 'long' : 'short'} ${x.outcome ? 'dim' : ''}`} aria-hidden="true" />
+      <span><b>{sym ? `${sym} · ` : ''}{KINDS[x.kind].label}</b><small>{x.side > 0 ? 'Long' : 'Short'}, voto {x.grade} · {ago(x.at || x.t)}{x.warm ? ' · prima che lo seguissi' : ''}</small></span>
+      {x.outcome ? <em className={x.R > 0 ? 'up' : 'down'}>{ENDED[x.outcome].split(' ')[0]} {fmtSigned(x.R, 1)}R</em> : <em className="live">attivo</em>}
+    </button>
+  )
+}
 function SymbolView({ symbol, view, params, go, reload }) {
   const sigId = params.get('sig'), t0 = Number(params.get('t')) || null
-  const [tf, setTf] = useState('5m'), [d, setD] = useState(null), [err, setErr] = useState(null), [g, setG] = useState(null)
+  const [tf, setTf] = useState('5m'), [d, setD] = useState(null), [err, setErr] = useState(null)
+  const [panel, setPanel] = useState(null) // { sig, start }: pannello del segnale o dell'ordine
   const [pick, setPick] = useState(null), [picked, setPicked] = useState(null), [draft, setDraft] = useState(null), [plan, setPlan] = useState(null), [busy, setBusy] = useState(false)
+  const stage = useRef(null), shown = useRef(null)
   const fetchIt = useCallback(() => get(`/api/liq/chart?symbol=${symbol}&tf=${tf}${sigId ? `&sig=${encodeURIComponent(sigId)}` : ''}`).then(x => { setD(x); setErr(null) }).catch(e => setErr(e.message)), [symbol, tf, sigId])
   useEffect(() => { fetchIt(); const id = setInterval(() => { if (!document.hidden) fetchIt() }, view?.slow ? 60000 : 20000); return () => clearInterval(id) }, [fetchIt, view?.slow])
-  useEffect(() => { setG(null) }, [symbol, sigId])
-  const focus = g || d?.focus || null
-  const fresh = useMemo(() => { const s = d?.signals?.[0]; return s && Date.now() - s.at < 3600000 ? s : null }, [d])
+  const all = useMemo(() => (d ? [...d.signals, ...d.warm, ...(d.focus ? [d.focus] : [])] : []), [d])
+  const sig = useMemo(() => (panel?.sig ? all.find(x => keyOf(x) === keyOf(panel.sig)) || panel.sig : null), [panel, all]) // sempre l'ultima situazione del segnale
+  const open = useCallback((s, start = 'segnale') => { setPanel({ sig: s, start, n: Date.now() }); setDraft(null); setPicked(null); setTimeout(() => stage.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 260) }, []) // si scorre dopo che il grafico si è ristretto
+  const close = useCallback(() => { setPanel(null); setPick(null); setPlan(null) }, [])
+  // arrivo da una notifica o dallo storico: si apre subito il pannello di quel segnale
+  useEffect(() => { if (sigId && d?.focus && shown.current !== sigId) { shown.current = sigId; open(d.focus) } }, [sigId, d, open])
+  const levels = useMemo(() => {
+    if (!d) return []
+    const z = d.zones.filter(x => !x.range)
+    return [z.filter(x => x.side > 0 && x.hi > d.price).sort((a, b) => a.hi - b.hi)[0], z.filter(x => x.side < 0 && x.lo < d.price).sort((a, b) => b.lo - a.lo)[0]]
+  }, [d])
+  const list = useMemo(() => [...(d?.signals || []), ...(d?.warm || [])].sort((a, b) => b.t - a.t), [d]), act = list.filter(x => !x.outcome), past = list.filter(x => x.outcome).slice(0, 20)
+  const fresh = act.find(x => x.id && Date.now() - x.at < 3600000) || null
   const w = d?.watch, manual = w?.manual || []
   const setWatch = async (patch, off = false) => { setBusy(true); try { await post('/api/liq/watch', { symbol, watch: off ? null : { tf, ...(w || {}), ...patch } }); await fetchIt(); reload() } catch (e) { setErr(e.message) } finally { setBusy(false) } }
   const onPick = p => {
@@ -107,46 +131,55 @@ function SymbolView({ symbol, view, params, go, reload }) {
     await setWatch({ manual: [...manual.filter(m => m.id !== draft.id), item] }); setDraft(null); setPick(null)
   }
   const okDraft = draft && (draft.type === 'level' ? draft.p > 0 : draft.top > draft.bottom && draft.bottom > 0)
-  const list = d ? [...d.signals, ...d.warm].sort((a, b) => b.t - a.t).slice(0, 6) : []
-  const mine = view?.trades.open.filter(t => t.perp === symbol) || []
-  const guide = k => go({ tab: 'guida', k })
+  const mine = view?.trades.open.filter(t => t.perp === symbol) || [], drawPick = pick && !panel
+  const draw = (x, what) => { setDraft(x); setPick(what); stage.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }
   return (
     <>
-      <div className="row liq-head"><button className="chip" onClick={() => go({})}>← Elenco</button><b>{short(symbol)}{d && d.name !== short(symbol) ? <small className="sec"> {d.name}</small> : null}</b><span className="mono">{fmtPrice(d?.price)}</span></div>
-      <OpenTrades trades={mine} onDone={() => { reload(); fetchIt() }} onOpen={() => {}} />
-      {err && <div className="warn">{err}</div>}
-      <div className="row" style={{ marginBottom: 4 }}>
-        <div className="seg small" style={{ width: 130 }}>{['5m', '15m'].map(x => <button key={x} className={(w?.tf || tf) === x ? 'on' : ''} disabled={busy} onClick={() => (w ? setWatch({ tf: x }) : setTf(x))}>{x.replace('m', ' min')}</button>)}</div>
-        {w ? <button className="chip" disabled={busy} onClick={() => setWatch({}, true)}>Smetti di seguire</button> : <button className="btn small" style={{ width: 'auto', margin: 0 }} disabled={busy || !d} onClick={() => setWatch({})}>Segui {short(symbol)}</button>}
+      <div className="liq-head">
+        <button className="icon-btn" onClick={() => go({})} aria-label="Torna all'elenco"><Icon name="back" /></button>
+        <div><h1>{short(symbol)}</h1>{d && d.name !== short(symbol) ? <small>{d.name}</small> : null}</div>
+        <b className="price">{fmtPrice(d?.price)}</b>
       </div>
-      {d ? <Suspense fallback={<div className="chart-box" />}><LiqChart data={d} focus={focus} draft={draft} plan={plan} pick={pick} onPick={onPick} onSignal={setG} at={t0} /></Suspense> : !err && <div className="card empty">Carico le candele…</div>}
-      {pick && <div className="warn" role="status">{{ top: 'Tocca il bordo alto', bottom: 'Ora tocca il bordo basso', p: 'Tocca il livello', stop: 'Tocca dove vuoi lo stop', target: 'Tocca dove vuoi il target' }[pick]}. <button className="liq-link" onClick={() => setPick(null)}>annulla</button></div>}
+      <OpenTrades trades={mine} onDone={() => { reload(); fetchIt() }} onOpen={() => {}} />
+      {err && <div className="warn bad">{err}</div>}
+      <div className="liq-bar">
+        <div className="seg small">{['5m', '15m'].map(x => <button key={x} className={(w?.tf || tf) === x ? 'on' : ''} disabled={busy} onClick={() => (w ? setWatch({ tf: x }) : setTf(x))}>{x.replace('m', ' min')}</button>)}</div>
+        <button className={`chip tall ${w ? 'active' : ''}`} disabled={busy || !d} onClick={() => setWatch({}, !!w)}>{w ? 'Seguito · togli' : `Segui ${short(symbol)}`}</button>
+      </div>
+      <div ref={stage} className="liq-stage">
+        {drawPick && <div className="liq-picking" role="status"><span>{{ top: 'Tocca il bordo alto', bottom: 'Ora tocca il bordo basso', p: 'Tocca il livello' }[pick]}</span><button className="chip" onClick={() => setPick(null)}>annulla</button></div>}
+        <Suspense fallback={<div className="chart"><div className="chart-tools" /><div className="chart-area" /></div>}><LiqChart data={d} sel={sig} draft={draft} plan={plan} pick={pick} onPick={onPick} onSignal={open} at={t0} levels={levels} lifted={!!panel && !pick} /></Suspense>
+      </div>
       {d && <>
-        <div className="chips liq-tools">
-          <button className="chip" onClick={() => { setDraft({ type: 'range' }); setPick('top') }}>Disegna un range</button>
-          <button className="chip" onClick={() => { setDraft({ type: 'level' }); setPick('p') }}>Disegna un livello</button>
-          {d.ranges.map(r => <button key={r.id} className="chip" onClick={() => { const m = manual.find(x => x.id === r.id); setDraft({ type: 'range', id: m?.id, from: r.from, top: m?.top ?? (r.top.lo + r.top.hi) / 2, bottom: m?.bottom ?? (r.bot.lo + r.bot.hi) / 2 }) }}>Correggi il range</button>)}
-        </div>
-        {draft && <div className="card">
-          <div className="liq-fields">{(draft.type === 'level' ? [['p', 'Livello']] : [['top', 'Bordo alto'], ['bottom', 'Bordo basso']]).map(([k, n]) => <div className="field" key={k}><label className="lab" htmlFor={`d-${k}`}>{n}</label><input id={`d-${k}`} type="number" step="any" value={draft[k] ?? ''} onChange={e => setDraft({ ...draft, [k]: num(e.target.value) ?? undefined })} /><button className={`chip ${pick === k ? 'active' : ''}`} onClick={() => setPick(k)}>dal grafico</button></div>)}</div>
-          <div className="row" style={{ marginTop: 10 }}><button className="btn ghost" onClick={() => { setDraft(null); setPick(null) }}>Annulla</button><button className="btn" disabled={!okDraft || busy} onClick={follow}>Segui</button></div>
-          <div className="note">Da qui lo sorveglia l'app, con le stesse regole di quelli trovati da lei.</div>
-        </div>}
-        {manual.length > 0 && <div className="chips liq-tools">{manual.map(m => <button key={m.id} className="chip mine" disabled={busy} onClick={() => setWatch({ manual: manual.filter(x => x.id !== m.id) })} aria-label="Togli il disegno">{m.type === 'level' ? `Livello ${fmtPrice(m.p)}` : `Range ${fmtPrice(m.bottom)}–${fmtPrice(m.top)}`}{m.type === 'range' && !d.ranges.some(r => r.id === m.id) ? ' (finito)' : ''} ✕</button>)}</div>}
-        {d.pend.map((p, i) => <div key={i} className="note liq-w">{p.type === 'dentro' ? `Sweep in corso su ${p.name}: aspetto la candela di conferma.` : `Il prezzo ha chiuso oltre ${p.name}: la candela dopo dice se è accettato.`} <button className="liq-link" onClick={() => guide(p.type === 'dentro' ? 'sweep' : 'breakout')}>cos'è?</button></div>)}
-        {focus ? <SignalCard g={focus} minRR={view?.settings.minRR ?? 1.5} onGuide={guide} /> : <p className="note">{list.length ? 'Tocca un segnale per vedere cosa è successo e cosa suggerisce l\'app.' : 'Nessuna mossa fatta nelle candele mostrate. Le mosse compaiono qui dopo la candela di conferma.'}</p>}
-        {view && <TradePanel symbol={symbol} tf={d.tf} sig={(g?.id && g) || (sigId && d.focus) || fresh} settings={view.settings} allowed={view.allowed} blocked={d.blocked} picked={picked} pick={pick} setPick={setPick} onPlan={setPlan} onDone={() => { reload(); fetchIt() }} />}
-        {list.length > 0 && <div className="liq-list" style={{ margin: '0 0 12px' }}>{list.map(x => <div className="row" key={`${x.t}${x.kind}`}><button className="preset-main" onClick={() => setG(x)}><span className={x.side > 0 ? 'up' : 'down'}>{x.side > 0 ? '▲' : '▼'}</span> {KINDS[x.kind].label}, voto {x.grade} <span className="note">{ago(x.t + TF_MS[d.tf])}{x.warm ? ', prima che lo seguissi' : ''}{x.outcome ? `, ${x.outcome} ${fmtSigned(x.R, 1)}R` : ''}</span></button><button className="liq-link" onClick={() => guide(x.kind)}>cos'è?</button></div>)}</div>}
+        <div className="liq-near">{[['Livello sopra', levels[0], 'hi'], ['Livello sotto', levels[1], 'lo']].map(([t, z, k]) => <div key={t}><span>{t}</span><b>{z ? fmtPrice(z[k]) : '—'}</b><small>{z ? z.names[0] : 'nessuno vicino'}</small></div>)}</div>
+        {d.pend.map((p, i) => <div key={i} className="note liq-w">{p.type === 'dentro' ? `Sweep in corso su ${p.name}: aspetto la candela di conferma.` : `Il prezzo ha chiuso oltre ${p.name}: la candela dopo dice se è accettato.`}</div>)}
+        {d.blocked ? <p className="note">{d.blocked}. Su {short(symbol)} hai solo gli avvisi: per entrare usa l'app di Bitunix.</p> : <button className="btn liq-openbtn" disabled={!view} onClick={() => open(fresh, 'ordine')}>Apri una posizione</button>}
+        <h2 className="section-title">Segnali attivi</h2>
+        {act.length ? <div className="liq-list">{act.map(x => <SignalRow key={keyOf(x)} x={x} onOpen={open} />)}</div> : <p className="note">Nessun segnale attivo. Le mosse compaiono qui dopo la candela di conferma e finiscono in Passati quando toccano stop o target.</p>}
+        {past.length > 0 && <details className="fold"><summary>Passati <small>{past.length}</small></summary><div className="liq-list">{past.map(x => <SignalRow key={keyOf(x)} x={x} onOpen={open} />)}</div></details>}
+        <details className="fold" open={!!draft || undefined}><summary>I tuoi disegni {manual.length > 0 && <small>{manual.length}</small>}</summary>
+          <div className="chips">
+            <button className="chip" onClick={() => draw({ type: 'range' }, 'top')}>Disegna un range</button>
+            <button className="chip" onClick={() => draw({ type: 'level' }, 'p')}>Disegna un livello</button>
+            {d.ranges.map(r => <button key={r.id} className="chip" onClick={() => { const m = manual.find(x => x.id === r.id); setDraft({ type: 'range', id: m?.id, from: r.from, top: m?.top ?? (r.top.lo + r.top.hi) / 2, bottom: m?.bottom ?? (r.bot.lo + r.bot.hi) / 2 }) }}>Correggi il range</button>)}
+            {manual.map(m => <button key={m.id} className="chip mine" disabled={busy} onClick={() => setWatch({ manual: manual.filter(x => x.id !== m.id) })} aria-label="Togli il disegno">{m.type === 'level' ? `Livello ${fmtPrice(m.p)}` : `Range ${fmtPrice(m.bottom)}–${fmtPrice(m.top)}`}{m.type === 'range' && !d.ranges.some(r => r.id === m.id) ? ' (finito)' : ''} ✕</button>)}
+          </div>
+          {draft && <>
+            <div className="liq-fields">{(draft.type === 'level' ? [['p', 'Livello']] : [['top', 'Bordo alto'], ['bottom', 'Bordo basso']]).map(([k, n]) => <div className="field" key={k}><label className="lab" htmlFor={`d-${k}`}>{n}</label><input id={`d-${k}`} type="number" step="any" value={draft[k] ?? ''} onChange={e => setDraft({ ...draft, [k]: num(e.target.value) ?? undefined })} /><button className={`chip ${pick === k ? 'active' : ''}`} onClick={() => draw(draft, k)}>dal grafico</button></div>)}</div>
+            <div className="btns"><button className="btn ghost" onClick={() => { setDraft(null); setPick(null) }}>Annulla</button><button className="btn ghost gold" disabled={!okDraft || busy} onClick={follow}>Segui il disegno</button></div>
+          </>}
+          <p className="note">Range e livelli tuoi si sorvegliano con le stesse regole di quelli trovati dall'app.</p>
+        </details>
         {w && <AlertRules w={w} busy={busy} onSave={setWatch} />}
       </>}
+      {panel && view && d && <LiqPanel key={panel.n} symbol={symbol} tf={d.tf} sig={sig} start={panel.start} settings={view.settings} allowed={view.allowed} blocked={d.blocked} pick={pick} setPick={setPick} picked={picked} onPlan={setPlan} onDone={() => { reload(); fetchIt() }} onClose={close} />}
     </>
   )
 }
 function AlertRules({ w, onSave, busy }) {
   const T = (k, t, n) => <label className="toggle" key={k}><span>{t}{n && <div className="note">{n}</div>}</span><input type="checkbox" checked={w[k]} disabled={busy || (k !== 'alerts' && !w.alerts)} onChange={() => onSave({ [k]: !w[k] })} /></label>
   return (
-    <div className="card">
-      <div className="lab">Avvisi per questo titolo</div>
+    <details className="fold"><summary>Avvisi per questo titolo <small>{w.alerts ? 'accesi' : 'spenti'}</small></summary>
       {T('alerts', 'Avvisami')}
       <div className="note" style={{ margin: '6px 0' }}>Comportamenti</div>
       <div className="chips">{KIND_LIST.map(k => <button key={k} className={`chip ${w.kinds.includes(k) ? 'active' : ''}`} aria-pressed={w.kinds.includes(k)} disabled={busy || !w.alerts} onClick={() => onSave({ kinds: w.kinds.includes(k) ? w.kinds.filter(x => x !== k) : [...w.kinds, k] })}>{KINDS[k].label}</button>)}</div>
@@ -154,7 +187,7 @@ function AlertRules({ w, onSave, busy }) {
       <div className="seg small">{GRADES.map(x => <button key={x} className={w.minGrade === x ? 'on' : ''} disabled={busy || !w.alerts} onClick={() => onSave({ minGrade: x })}>{x === 'A' ? 'solo A' : x === 'B' ? 'A e B' : 'tutti'}</button>)}</div>
       {T('onlyGood', 'Solo quelli convenienti', 'Niente avvisi con R:R netto sotto il minimo scelto nelle Regole.')}
       {T('range', 'Range riconosciuto')}{T('sweep', 'Sweep in corso, aspetto la conferma')}{T('cancel', 'Setup annullato')}
-    </div>
+    </details>
   )
 }
 
@@ -162,11 +195,11 @@ function AlertRules({ w, onSave, busy }) {
 const agg = (rows, R) => { const c = rows.filter(x => R(x) !== null && R(x) !== undefined), s = c.reduce((a, x) => a + R(x), 0); return { n: rows.length, c: c.length, win: c.length ? c.filter(x => R(x) > 0).length / c.length * 100 : null, sum: c.length ? s : null, avg: c.length ? s / c.length : null } }
 function Stats({ rows, R, head }) {
   const line = (name, list, k) => { const a = agg(list, R); return <tr key={k || name}><td>{name}</td><td className={a.avg > 0 ? 'up' : a.avg < 0 ? 'down' : ''}>{fmtSigned(a.avg)}</td><td className={a.sum > 0 ? 'up' : a.sum < 0 ? 'down' : ''}>{fmtSigned(a.sum, 1)}</td><td>{a.win === null ? '—' : `${Math.round(a.win)}%`}</td><td>{a.c}</td><td>{a.n}</td></tr> }
-  return <div className="table-wrap"><table className="tbl"><thead><tr><th>{head}</th><th>R medio</th><th>R totale</th><th>In utile</th><th>Conclusi</th><th>Segnali</th></tr></thead><tbody>
+  return <Table className="stats"><thead><tr><th>{head}</th><th>R medio</th><th>R totale</th><th>In utile</th><th>Conclusi</th><th>Segnali</th></tr></thead><tbody>
     {KIND_LIST.filter(k => rows.some(x => x.kind === k)).map(k => line(KINDS[k].label, rows.filter(x => x.kind === k), k))}
     {GRADES.filter(k => rows.some(x => x.grade === k)).map(k => line(`Voto ${k}`, rows.filter(x => x.grade === k), k))}
     {line(<b>Totale</b>, rows, 'tot')}
-  </tbody></table></div>
+  </tbody></Table>
 }
 function History({ view, go }) {
   const [rows, setRows] = useState(null), [err, setErr] = useState(null), [kind, setKind] = useState(''), [n, setN] = useState(40)
@@ -181,7 +214,7 @@ function History({ view, go }) {
       {rows.length ? <Stats rows={rows} R={x => x.R} head="Comportamento e voto" /> : <div className="card empty">Ancora nessun segnale. Arrivano mentre l'app sorveglia i titoli che segui.</div>}
       {rows.length > 0 && <>
         <div className="chips" style={{ margin: '12px 0 8px' }}>{['', ...KIND_LIST].map(k => <button key={k} className={`chip ${kind === k ? 'active' : ''}`} onClick={() => setKind(k)}>{k ? KINDS[k].label : 'Tutti'}</button>)}</div>
-        <div className="liq-list">{list.slice(0, n).map(x => <button className="row preset-main" key={x.id} onClick={() => go({ s: x.symbol, sig: x.id })}><span><span className={x.side > 0 ? 'up' : 'down'}>{x.side > 0 ? '▲' : '▼'}</span> <b>{short(x.symbol)}</b> {KINDS[x.kind].label}, {x.grade}<div className="note">{new Date(x.at).toLocaleString('it-CH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {ADVICE[x.advice]}{x.good ? '' : ' · poco conveniente'}</div></span><span className={`mono ${x.R > 0 ? 'up' : x.R < 0 ? 'down' : 'muted'}`}>{x.outcome ? `${x.outcome} ${fmtSigned(x.R, 1)}R` : 'in corso'}</span></button>)}</div>
+        <div className="liq-list">{list.slice(0, n).map(x => <SignalRow key={x.id} x={x} sym={short(x.symbol)} onOpen={() => go({ s: x.symbol, sig: x.id })} />)}</div>
         {list.length > n && <button className="btn ghost" onClick={() => setN(n + 60)}>Mostra altri</button>}
       </>}
       <h2 className="section-title">Trade aperti da te</h2>
@@ -219,17 +252,18 @@ export default function Liquidity() {
   const day = view?.trades.day
   return (
     <div className="liq">
-      <div className="seg" role="tablist" style={{ marginBottom: 12 }}>{TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => go(k === 'sorveglia' ? {} : { tab: k })}>{t}</button>)}</div>
+      {!symbol && <h1 className="page-title">Liquidità</h1>}
+      <div className="seg" role="tablist" hidden={!!symbol}>{TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => go(k === 'sorveglia' ? {} : { tab: k })}>{t}</button>)}</div>
       {err && <div className="warn">{err}</div>}
       {tab === 'guida' && <LiqGuide open={params.get('k')} />}
       {tab !== 'guida' && !view && !err && <div className="card empty">Carico la sezione…</div>}
       {tab === 'storico' && view && <History view={view} go={go} />}
       {tab === 'regole' && view && <><Rules view={view} reload={reload} /><div className="card"><DeviceAlerts /></div></>}
       {tab === 'sorveglia' && view && (symbol ? <SymbolView key={symbol} symbol={symbol} view={view} params={params} go={go} reload={reload} /> : <>
-        {(day.over || day.pauseUntil) && <div className="warn">{day.over ? `Limite di perdita del giorno raggiunto: ${fmtSigned(day.pnl)} USDT su ${fmtUsd(-day.limit)}.` : `Due stop di fila: pausa fino alle ${new Date(day.pauseUntil).toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit' })}. Rileggi il contesto.`}</div>}
+        {(day.over || day.pauseUntil) && <div className="warn bad">{day.over ? `Limite di perdita del giorno raggiunto: ${fmtSigned(day.pnl)} USDT su ${fmtUsd(-day.limit)}.` : `Due stop di fila: pausa fino alle ${new Date(day.pauseUntil).toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit' })}. Rileggi il contesto.`}</div>}
         <OpenTrades trades={view.trades.open} onDone={reload} onOpen={s => go({ s })} />
         {view.list.length ? <div className="liq-watch">{view.list.map(x => <WatchRow key={x.symbol} x={x} onOpen={s => go({ s })} />)}</div> : <div className="card empty">Non segui ancora nessun titolo. Cercane uno e premi Segui sul grafico.</div>}
-        <div className="note" style={{ margin: '6px 2px 12px' }}>{view.last ? `Ultimo controllo ${ago(view.last.at)}` : 'Primo controllo entro un minuto'} · {view.list.length} titoli su {view.max} · oggi {fmtSigned(day.pnl)} USDT in questa sezione</div>
+        <div className="note liq-last">{view.last ? `Ultimo controllo ${ago(view.last.at)}` : 'Primo controllo entro un minuto'} · {view.list.length} titoli su {view.max} · oggi {fmtSigned(day.pnl)} USDT in questa sezione</div>
         <Finder pairs={view.pairs} onOpen={s => go({ s })} />
         <div className="card"><DeviceAlerts /></div>
       </>)}

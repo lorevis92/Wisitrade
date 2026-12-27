@@ -1,7 +1,7 @@
 // Prove del motore della sezione Liquidità (shared/liquidity.js) su candele disegnate apposta: nessuno storico, nessun backtest.
 // node tests/liquidity-engine.test.mjs
 import assert from 'node:assert/strict'
-import { advance, netRR, cleanLiqSettings, cleanWatch, followOutcome, wantsSignal, planFor, roundStep, KIND_LIST } from '../shared/liquidity.js'
+import { advance, netRR, cleanLiqSettings, cleanWatch, followOutcome, settleSignal, wantsSignal, planFor, roundStep, KIND_LIST } from '../shared/liquidity.js'
 
 let n = 0
 const test = (name, fn) => { fn(); n++; console.log('ok', name) }
@@ -70,6 +70,16 @@ test('livello disegnato a mano: sorvegliato e assorbito dal bordo; range a mano 
   const at = base[100].t, manual = [{ id: 'm1', type: 'range', top: 102, bottom: 100, at }]
   const st = advance(null, base, { manual }); assert.equal(st.state.range, null); assert.ok(st.ranges[0].manual)
   const r = advance(st.state, scene(sweepDn), { manual }); assert.equal(r.signals[0]?.kind, 'sweep')
+})
+test('segnale finito: candele chiuse, candela in corso, prezzo attuale, scadenza; l\'originale non cambia', () => {
+  const s = run(sweepDn).signals[0], t = s.t, tp = s.targets[0].p, now = t + 2 * M5, flat = { t: t + M5, o: 101, h: 101.1, l: 100.9, c: 101 }
+  const st = o => settleSignal(s, { tf: '5m', now, price: 101, ...o })
+  assert.ok(!st({}).outcome); assert.equal(st({ price: s.stop }).outcome, 'stop'); assert.equal(st({ price: s.stop }).R, -1)
+  assert.equal(st({ price: tp }).outcome, 'target'); assert.equal(st({ price: tp }).R, s.rr)
+  assert.equal(st({ bars: [{ ...flat, h: tp + 1 }] }).outcome, 'target', 'toccato in una candela chiusa, anche se il prezzo è tornato indietro')
+  const open = st({ bars: [flat], live: { ...flat, t: t + 2 * M5 } }); assert.ok(!open.outcome); assert.equal(open.checkedT, t + M5, 'la candela in corso si rilegge da chiusa')
+  assert.equal(st({ bars: [flat], live: { ...flat, t: t + 2 * M5, l: s.stop - 0.1 } }).outcome, 'stop')
+  assert.equal(st({ now: t + 49 * 3600000 }).outcome, 'scaduto'); assert.ok(!s.outcome && !s.checkedT); const done = { ...s, outcome: 'target', R: 2 }; assert.equal(settleSignal(done, { price: s.stop }), done)
 })
 test('R:R netto, esito, impostazioni, filtri', () => {
   assert.ok(Math.abs(netRR(100, 99, 102) - (2 - 0.1414) / (1 + 0.1393)) < 0.01); assert.equal(netRR(100, 101, 102), null)

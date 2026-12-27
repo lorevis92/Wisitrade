@@ -33,10 +33,19 @@ Nessun avviso per centro del range, zona grigia, code isolate, oscillatori o ord
 - R:R netto = (guadagno − costi) / (perdita + costi). 1R è la perdita allo stop costi compresi.
 - Storico: ogni segnale si segue fino a stop o target; se cadono nella stessa candela conta lo stop; dopo 48 ore si chiude al prezzo del momento.
 
+## Segnali finiti
+- Un segnale finisce quando stop o target sono toccati o dopo 48 ore. Contano le candele chiuse, la candela in corso e il prezzo attuale: l'esito si vede subito e si salva (al più al giro del minuto). Se stop e target cadono nella stessa candela conta lo stop.
+- Finito va in «Passati», con l'esito in evidenza, e non propone più il lato. Si può comunque aprire una posizione: stop e target si ricalcolano sul prezzo attuale.
+
+## Grafico e pannello
+- Il grafico si crea una volta sola: gli aggiornamenti non spostano vista né zoom. Si trascina in ogni direzione, si pizzica, si allarga la scala dei prezzi dall'asse; «Auto» torna alla vista normale; c'è lo schermo intero. Sul telefono il primo tocco lo attiva, così il dito può ancora scorrere la pagina.
+- Vista di base: range attuale, livello più vicino sopra e sotto, segnali attivi (pallini) e i tuoi disegni. Filtri Range, Livelli, Segnali, Passati (spento), ricordati sul dispositivo. Entrata, stop e target solo per il segnale scelto; se sono fuori scala c'è una freccia sul bordo.
+- Il tocco su un segnale (grafico, elenco, storico o notifica) apre il pannello: spiegazione, poi ordine, poi conferma. Indietro chiude una schermata alla volta.
+
 ## Notifiche
 - Per titolo: comportamenti, voto minimo, solo convenienti. Accesi di base: range riconosciuto e mossa fatta. Spenti: sweep in corso, setup annullato.
 - Una volta sola: ogni segnale ha una riga con chiave unica e si avvisa solo se l'inserimento riesce. Niente avvisi più vecchi di 6 minuti dopo un'interruzione.
-- I dispositivi si iscrivono dalla sezione. Il tocco apre il grafico su quel punto; «Cos'è?» apre la Guida (dove il sistema non mostra i pulsanti nelle notifiche, come iPhone, il link è nel segnale).
+- I dispositivi si iscrivono dalla sezione. Il tocco apre il pannello di quel segnale, sul suo grafico; «Cos'è?» apre la Guida (dove il sistema non mostra i pulsanti nelle notifiche, come iPhone, il link è nel segnale).
 
 ## Giro ogni minuto e precedenza di Apertura USA
 Parte dalla stessa chiamata `/api/cron/tick`, in background e con il suo blocco (`liq:lock`). Tra le 7:50 e le 16:35 di New York comincia solo quando il controllo della strategia ha finito. Tra le 9:25 e le 10:05 fa al massimo una richiesta di candele al secondo (altrimenti quattro). Massimo 40 titoli.

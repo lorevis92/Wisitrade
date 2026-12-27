@@ -20,7 +20,7 @@ import { bitunix } from './exchanges/bitunix.js'
 import { ASSET_MAP } from '../shared/assets.js'
 import { settingsFor, isTradingDay, tierFor, liqPriceOf } from '../shared/opening.js'
 import { ENTRY_UNTIL } from '../shared/engine.js'
-import { cleanLiqSettings, planFor, netRR, FEE, SLIP, KINDS, ADVICE } from '../shared/liquidity.js'
+import { cleanLiqSettings, planFor, netRR, settleSignal, FEE, SLIP, KINDS, ADVICE } from '../shared/liquidity.js'
 
 export class LiqError extends Error { constructor(msg, status = 400, extra = {}) { super(msg); this.status = status; this.extra = extra } }
 export const LIQ_PREFIX = 'wl'
@@ -100,12 +100,16 @@ export async function preview(input) {
   const price = tick[perp]?.last || tick[perp]?.mark
   if (!(price > 0)) throw new LiqError('Prezzo non disponibile su Bitunix')
   const sig = sigIn && sigIn.symbol === perp ? sigIn : null
-  const usable = sig && sig.side === side && D.now() - sig.at < 2 * 3600000 && side * (price - sig.stop) > 0 && side * (sig.targets[0].p - price) > 0
+  // un segnale finito (stop o target già toccati, o scaduto) non si propone più: stop e target si ricalcolano sul prezzo attuale
+  let ctx = null, seen0 = sig && settleSignal(sig, { price, now: D.now() })
+  if (sig && !seen0.outcome) { ctx = await D.context(perp, input.tf).catch(() => null); if (ctx?.bars) seen0 = settleSignal(sig, { bars: ctx.bars, price, now: D.now() }) }
+  const ended = seen0?.outcome || null, liveSig = ended ? null : sig
+  const usable = liveSig && sig.side === side && D.now() - sig.at < 2 * 3600000 && side * (price - sig.stop) > 0 && side * (sig.targets[0].p - price) > 0
 
   let plan = null
   if (usable) plan = { stop: sig.stop, stopWhy: 'dal segnale', targets: sig.targets }
   else if (!uStop || !uTarget) {
-    const ctx = await D.context(perp, input.tf)
+    ctx ||= await D.context(perp, input.tf)
     if (!ctx?.atr) throw new LiqError('Candele non disponibili: indica tu stop e target')
     plan = planFor({ zones: ctx.zones, atr: ctx.atr, side, price })
   }
@@ -149,10 +153,10 @@ export async function preview(input) {
   if (day.over && !s.dayBlock) warn('giorno', `Oggi sei a ${f2(day.pnl)} USDT: hai raggiunto il limite di perdita del giorno (${f2(day.limit)} USDT)`)
   if (day.pauseUntil) warn('pausa', `Due stop di fila: pausa ancora per ${Math.ceil((day.pauseUntil - D.now()) / 60000)} minuti`)
   if (rr !== null && rr < s.minRR) warn('rr', `R:R netto ${f2(rr)}, sotto ${s.minRR}: costi e distanza dello stop pesano troppo`)
-  const ref = sig || (recent && D.now() - recent.t < 3600000 ? recent : null)
+  const ref = liveSig || (recent && !(ended && recent.id === sig.id) && D.now() - recent.t < 3600000 && !settleSignal(recent, { bars: ctx?.bars, price, now: D.now() }).outcome ? recent : null)
   if (ref) {
     const dir = ref.advice === 'long' ? 1 : ref.advice === 'short' ? -1 : 0
-    if (dir ? dir !== side : (sig || ref.side !== side)) warn('contro', `Vai contro il suggerimento dell'app: «${ADVICE[ref.advice]}» (${KINDS[ref.kind].label}, voto ${ref.grade}). ${ref.reason}`)
+    if (dir ? dir !== side : (liveSig || ref.side !== side)) warn('contro', `Vai contro il suggerimento dell'app: «${ADVICE[ref.advice]}» (${KINDS[ref.kind].label}, voto ${ref.grade}). ${ref.reason}`)
   }
   if (free !== null && usedMargin <= free && usedMargin > free - st.reserve) warn('riserva', `Usi fondi che Apertura USA tiene come capitale dedicato (${f2(st.reserve)} USDT)`)
   const seen = chosen(input.seenPrice)
@@ -160,7 +164,7 @@ export async function preview(input) {
   return {
     symbol: perp, side, price, stop, target, stopAuto: !uStop, targetAuto: !uTarget, stopWhy: uStop ? 'scelto da te' : plan.stopWhy, targetWhy: uTarget ? 'scelto da te' : plan.targets[0].why,
     leverage: lev, maxLev, margin: usedMargin, marginAsked: margin, qty, notional, loss, lossPct: loss / s.capital * 100, gain, fees: qty * (price + stop) * FEE / 100, rr, liq, adviceMargin, riskUsd, free,
-    blocks, warnings, day, capital: s.capital, dec, tick: 10 ** -(dec ?? 2), sigId: sig ? input.sigId : null, sig: ref ? { kind: ref.kind, grade: ref.grade, advice: ref.advice } : null, at: D.now(),
+    blocks, warnings, day, capital: s.capital, dec, tick: 10 ** -(dec ?? 2), sigId: liveSig ? input.sigId : null, sigEnd: ended, sig: ref ? { kind: ref.kind, grade: ref.grade, advice: ref.advice } : null, at: D.now(),
   }
 }
 

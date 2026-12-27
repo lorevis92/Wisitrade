@@ -2,19 +2,21 @@
 // (metodo dal manuale «Dalla parte della liquidità»). I disegni sono schemi, non grafici veri.
 import { useEffect, useState } from 'react'
 
-const UP = '#00E5C7', DN = '#FF5C7A', WARN = '#F5B83D', TXT = '#9AA6C2'
+import { C } from '../lib/theme.js'
+
+const UP = C.long, DN = C.short, WARN = C.goldLight, TXT = C.slate
 // candele: [apertura, massimo, minimo, chiusura]; lv = livelli; marks = [candela, testo, sopra?]; lines = entrata, stop, target
 function Drawing({ d }) {
-  const W = 340, H = 190, R = 62
+  const W = 340, H = 190, R = 80
   const vals = [...d.k.flatMap(k => [k[1], k[2]]), ...(d.lv || []).map(l => l[0]), ...Object.values(d.lines || {})]
   const lo = Math.min(...vals), hi = Math.max(...vals), y = v => 24 + (hi - v) / (hi - lo) * (H - 48), step = (W - R - 8) / d.k.length, x = i => 8 + step * (i + 0.5)
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="liq-draw" role="img" aria-label={d.alt}>
       {d.box && <rect x="4" y={y(d.box[0])} width={d.box[2] ? x(d.box[2]) : W - R} height={y(d.box[1]) - y(d.box[0])} fill={TXT} opacity=".09" />}
       {(d.lv || []).map(([v, t], i) => <g key={i}><line x1="4" x2={W - R} y1={y(v)} y2={y(v)} stroke={WARN} strokeDasharray="4 3" /><text x={W - R + 4} y={y(v) + 3.5} fill={WARN} fontSize="10">{t}</text></g>)}
-      {d.lines && Object.entries(d.lines).map(([t, v]) => <g key={t}><line x1={x(d.from ?? d.k.length - 2)} x2={W - R} y1={y(v)} y2={y(v)} stroke={t === 'stop' ? DN : t === 'target' ? UP : '#E8ECF5'} strokeWidth="1.5" /><text x={W - R + 4} y={y(v) + 3.5} fill={t === 'stop' ? DN : t === 'target' ? UP : '#E8ECF5'} fontSize="10">{t}</text></g>)}
+      {d.lines && Object.entries(d.lines).map(([t, v]) => <g key={t}><line x1={x(d.from ?? d.k.length - 2)} x2={W - R} y1={y(v)} y2={y(v)} stroke={t === 'stop' ? DN : t === 'target' ? UP : '#EDEAE2'} strokeWidth="1.5" /><text x={W - R + 4} y={y(v) + 3.5} fill={t === 'stop' ? DN : t === 'target' ? UP : '#EDEAE2'} fontSize="10">{t}</text></g>)}
       {d.k.map(([o, h, l, c], i) => { const col = c >= o ? UP : DN; return <g key={i}><line x1={x(i)} x2={x(i)} y1={y(h)} y2={y(l)} stroke={col} strokeWidth="1.5" /><rect x={x(i) - step * 0.32} width={step * 0.64} y={y(Math.max(o, c))} height={Math.max(1.5, Math.abs(y(o) - y(c)))} fill={col} /></g> })}
-      {(d.marks || []).map(([i, t, top]) => <text key={t} x={x(i)} y={top ? y(d.k[i][1]) - 6 : y(d.k[i][2]) + 13} textAnchor="middle" fill="#E8ECF5" fontSize="10" fontWeight="700">{t}</text>)}
+      {(d.marks || []).map(([i, t, top]) => <text key={t} x={x(i)} y={top ? y(d.k[i][1]) - 6 : y(d.k[i][2]) + 13} textAnchor="middle" fill="#EDEAE2" fontSize="10" fontWeight="700">{t}</text>)}
     </svg>
   )
 }
@@ -82,6 +84,16 @@ const GLOSS = [
 ]
 const ROWS = [['see', 'Come si riconosce'], ['mean', 'Cosa significa'], ['wait', 'Cosa aspettare'], ['stop', 'Stop'], ['target', 'Target'], ['out', 'Quando stare fuori'], ['err', 'Errore tipico']]
 
+const CardBody = ({ c }) => (
+  <>
+    <p className="body">{c.one}</p>
+    <Drawing d={c.d} />
+    <dl>{ROWS.filter(([k]) => c[k] !== '—').map(([k, t]) => <div key={k}><dt className={k === 'err' || k === 'out' ? 'down' : ''}>{t}</dt><dd>{c[k]}</dd></div>)}</dl>
+  </>
+)
+// Una scheda sola, dentro il pannello del segnale
+export const GuideCard = ({ k }) => { const c = CARDS.find(x => x.k === k); return c ? <div className="liq-guide"><CardBody c={c} /></div> : null }
+
 export default function LiqGuide({ open }) {
   const [ck, setCk] = useState([])
   useEffect(() => { if (open) document.getElementById(`g-${open}`)?.scrollIntoView({ block: 'start' }) }, [open])
@@ -92,13 +104,7 @@ export default function LiqGuide({ open }) {
         <a href="#g-check" className="chip">Checklist</a><a href="#g-gloss" className="chip">Glossario</a>
       </nav>
       <div className="card"><p className="body" style={{ margin: 0 }}>Gli stop di tutti stanno oltre i livelli evidenti. Prima di prendere una direzione, il prezzo spesso va lì. Il metodo è uno solo: <b>aspetti che la mossa sia fatta, poi leggi la chiusura</b>. Rientra: era falsa. Resta fuori: è vera.</p></div>
-      {CARDS.map(c => (
-        <section key={c.k} id={`g-${c.k}`} className="card liq-anchor">
-          <h2>{c.t}</h2><p className="body">{c.one}</p>
-          <Drawing d={c.d} />
-          <dl>{ROWS.filter(([k]) => c[k] !== '—').map(([k, t]) => <div key={k}><dt className={k === 'err' || k === 'out' ? 'down' : ''}>{t}</dt><dd>{c[k]}</dd></div>)}</dl>
-        </section>
-      ))}
+      <div className="liq-cards">{CARDS.map(c => <section key={c.k} id={`g-${c.k}`} className="card liq-anchor"><h2>{c.t}</h2><CardBody c={c} /></section>)}</div>
       <section id="g-check" className="card liq-anchor">
         <h2>Checklist prima di entrare</h2><p className="body">Se una risposta è «più o meno», non si entra.</p>
         {CHECK.map(([t, n], i) => <label key={t} className="toggle"><span>{t}<div className="note">{n}</div></span><input type="checkbox" checked={ck.includes(i)} onChange={() => setCk(x => (x.includes(i) ? x.filter(y => y !== i) : [...x, i]))} /></label>)}

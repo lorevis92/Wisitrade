@@ -33,10 +33,11 @@ export default function Settings() {
 
   return (
     <>
-      <div className="lab section-title" style={{ marginTop: 0 }}>Notifiche</div>
+      <h1 className="page-title">Impostazioni</h1>
+      <h2 className="section-title" style={{ marginTop: 0 }}>Notifiche</h2>
       <div className="card">
         {iosNeedsInstall && (
-          <div className="note" style={{ marginBottom: 10, color: 'var(--warn)' }}>
+          <div className="warn" style={{ margin: '0 0 12px' }}>
             Su iPhone le notifiche funzionano solo dall'app installata: tocca Condividi → "Aggiungi alla schermata Home", poi apri Wisi Trade da lì e torna qui.
           </div>
         )}

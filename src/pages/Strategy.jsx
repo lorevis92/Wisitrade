@@ -9,6 +9,7 @@ import CalendarOverview from '../components/CalendarOverview.jsx'
 // Simulazione e grafico (libreria dei grafici) si scaricano solo quando servono: la pagina iniziale si apre prima
 const Simulation = lazy(() => import('./Simulation.jsx'))
 const PositionChart = lazy(() => import('../components/PositionChart.jsx'))
+import Table from '../components/Table.jsx'
 import { LiveSphere } from '../components/Sphere.jsx'
 import { EXCHANGES, EX_LIST } from '@shared/venues.js'
 
@@ -39,8 +40,7 @@ function TotalView() {
         <div className="tile"><div className="lab">Trade · vincenti</div><div className="mono big">{T.n} · {pct(T.winPct)}</div><div className="note">{T.open ? `${T.open} posizioni aperte` : 'nessuna posizione aperta'}</div></div>
         <div className="tile"><div className="lab">Costi</div><div className="mono big">{fmtUsd(T.costs)}</div><div className="note">commissioni {fmtUsd(T.fees)} · funding {fmtSigned(T.funding)} USDT</div></div>
       </div>
-      <div className="table-wrap">
-        <table className="tbl">
+      <Table>
           <thead><tr><th>Exchange</th><th>Stato</th><th>Trade</th><th>Vincenti</th><th>Risultato</th><th>Oggi</th><th>Costi</th><th>Capitale</th></tr></thead>
           <tbody>
             {v.rows.map(r => (
@@ -62,8 +62,7 @@ function TotalView() {
               <td className="mono"><b>{cap(T.capital)}</b></td>
             </tr>
           </tbody>
-        </table>
-      </div>
+        </Table>
       <div className="note">Risultato netto (commissioni e funding compresi) dei trade chiusi. Costi = commissioni + funding pagato. Capitale = capitale dedicato di ogni exchange. Per i trade apri la sezione dell'exchange.</div>
     </>
   )
@@ -120,7 +119,7 @@ function Slippage({ sl, byKind, onTrade, X = 'Bitunix' }) {
         <div className="tile"><div className="lab">Medio in uscita</div><div className="mono big">{pc(sl.avgOut)}</div><div className="note">{sl.nOut} uscite, rispetto al livello d'uscita (stop di {X} compresi)</div></div>
       </div>
       {byKind && (
-        <div className="card" style={{ padding: '10px 14px' }}>
+        <div className="card">
           <div className="row">
             <span className="lab">Per tipo · per tarare la Simulazione</span>
             <span className="mono sec">{byKind.at ? `aggiornato il ${new Date(byKind.at).toLocaleString('it-CH', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'non ancora misurato'}</span>
@@ -142,8 +141,7 @@ function Slippage({ sl, byKind, onTrade, X = 'Bitunix' }) {
         </div>
       )}
       {sl.list.length > 0 && (
-        <div className="table-wrap">
-          <table className="tbl clickable">
+        <Table className="clickable">
             <thead><tr><th>Titolo</th><th>Giorno</th><th>Segnale</th><th>Ritardo</th><th>Entrata: segnale → eseguito</th><th>Slitt.</th><th>Uscita: segnale → eseguito</th><th>Slitt.</th><th>Commissioni</th><th>Risultato</th></tr></thead>
             <tbody>{sl.list.map(r => (
               <tr key={r.id} onClick={() => onTrade?.(r.id)}>
@@ -159,8 +157,7 @@ function Slippage({ sl, byKind, onTrade, X = 'Bitunix' }) {
                 <td className={r.pnl >= 0 ? 'up' : 'down'}>{fmtSigned(r.pct, 2)}%</td>
               </tr>
             ))}</tbody>
-          </table>
-        </div>
+          </Table>
       )}
     </>
   )
@@ -179,12 +176,10 @@ function Operable({ op, busy, onRecheck, X = 'Bitunix' }) {
         Un titolo rifiutato nel Reale (ordine o stop loss) si ritenta da solo dopo {op.recheckDays} giorni.
       </div>
       {(op.all || op.list).length > 0 && (
-        <div className="table-wrap" style={{ marginTop: 8 }}>
-          <table className="tbl"><thead><tr><th>Titolo</th><th>Motivo</th><th>Dal</th><th>Si riprova</th></tr></thead>
+        <Table><thead><tr><th>Titolo</th><th>Motivo</th><th>Dal</th><th>Si riprova</th></tr></thead>
             <tbody>{(op.all || op.list).map(x => (
               <tr key={x.symbol}><td className="mono">{x.symbol}{op.list.some(y => y.symbol === x.symbol) ? ' · scelto' : ''}</td><td title={x.why}>{KIND[x.kind] || x.kind}</td><td className="mono">{dmy(x.at)}</td><td className="mono">{x.until ? dmy(x.until) : `quando ${X} lo abilita`}</td></tr>
-            ))}</tbody></table>
-        </div>
+            ))}</tbody></Table>
       )}
       <button className="btn ghost small" style={{ marginTop: 8 }} disabled={busy} onClick={onRecheck}>Ricontrolla ora</button>
       <div className="note">Rilegge le coppie di {X} e toglie i segni del Reale: al prossimo segnale quei titoli si ritentano davvero.</div>
@@ -203,11 +198,11 @@ function CodeGate({ onOk }) {
   }
   return (
     <form className="card" onSubmit={go}>
-      <div className="lab">Strategia · area privata</div>
+      <h1 className="page-title">Apertura USA</h1>
       <p className="body">Qui gira la strategia Apertura USA sui tuoi conti, nel Reale, e la sua Simulazione. Inserisci il codice di controllo (la variabile ADMIN_TOKEN su Vercel): resta salvato solo in questo browser.</p>
       <div className="field"><input type="password" value={code} onChange={e => setCode(e.target.value)} placeholder="Codice di controllo" autoComplete="current-password" /></div>
       <button className="btn" style={{ marginTop: 10 }} disabled={busy || !code.trim()}>Entra</button>
-      {err && <div className="note" style={{ color: 'var(--short)', marginTop: 8 }}>{err}</div>}
+      {err && <div className="warn bad">{err}</div>}
     </form>
   )
 }
@@ -278,10 +273,10 @@ export default function Strategy() {
 
   const tabs = (
     <>
-      <div className="lab" style={{ marginBottom: 8 }}>Strategia · Apertura USA</div>
+      <h1 className="page-title">Apertura USA</h1>
       <StrategyTabs mode={mode} setMode={m => setParams(p => { const n = new URLSearchParams(p); n.set('mode', m); return n })} liveLabel="Reale · soldi veri" />
       {mode !== 'sim' && (
-        <div className="seg small" style={{ marginBottom: 12 }}>
+        <div className="seg small">
           {EX_LIST.map(e => <button key={e} className={ex === e ? 'on' : ''} onClick={() => setEx(e)}>{EXCHANGES[e].name}</button>)}
           <button className={ex === 'total' ? 'on' : ''} onClick={() => setEx('total')}>Totale</button>
         </div>
@@ -317,13 +312,13 @@ export default function Strategy() {
       )}
 
       {/* Configurazione attiva in questa scheda */}
-      <div className="card" style={{ padding: '10px 14px' }}>
+      <div className="card">
         <div className="row">
           <span className="lab">Configurazione attiva nel Reale {X}</span>
           <span className="mono sec">{view.active?.at ? `modificata il ${new Date(view.active.at).toLocaleString('it-CH', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}</span>
         </div>
-        <div style={{ fontSize: 16, fontWeight: 800, marginTop: 2 }}>{view.active?.name || 'default dell\'app'}</div>
-        {dirty && <div className="note" style={{ color: 'var(--warn)' }}>Hai modifiche non salvate{draftFrom ? ` (caricata "${draftFrom.name}")` : ''}: il Reale continua con la configurazione attiva finché non premi Salva.</div>}
+        <div className="headline">{view.active?.name || 'default dell\'app'}</div>
+        {dirty && <div className="warn">Hai modifiche non salvate{draftFrom ? ` (caricata "${draftFrom.name}")` : ''}: il Reale continua con la configurazione attiva finché non premi Salva.</div>}
       </div>
 
       {/* Stato */}
@@ -331,20 +326,20 @@ export default function Strategy() {
         <div className="row">
           <div>
             <div className="lab">Apertura USA · entrata in tempo reale</div>
-            <div style={{ fontSize: 18, fontWeight: 800, marginTop: 4 }}>Reale {X} · {view.enabled ? 'attiva' : 'ferma'}</div>
+            <div className="headline">Reale {X} · {view.enabled ? 'attiva' : 'ferma'}</div>
           </div>
-          <span className={`pill ${view.enabled ? 'long' : 'closed'}`}>{view.enabled ? 'ON' : 'OFF'}</span>
+          <span className={`pill ${view.enabled ? 'long' : 'closed'}`}>{view.enabled ? 'soldi veri · accesa' : 'spenta'}</span>
         </div>
         <p className="body">
           {`Apre e chiude ordini veri sul tuo conto futures ${X}, a mercato, con margine isolato${view.exchange?.id === 'bitget' ? ', modalità one-way' : ''} e uno stop loss di sicurezza già impostato su ${X}.`}
           {' '}Entrate nei primi 30 minuti dopo l'apertura USA ({t.tradingDay ? `oggi alle ${openLocal}` : 'oggi la borsa è chiusa'}), chiusura di tutto prima della fine della seduta.
         </p>
-        {!st.keys && <div className="warn">Mancano le chiavi API di {X}: aggiungi {KEYS_HINT[view.exchange?.id] || 'le chiavi'} su Vercel (solo permesso di trading, mai prelievi).</div>}
-        {st.keys && !st.liveTrading && <div className="warn">Gli ordini veri sono bloccati dall'interruttore generale: per partire imposta LIVE_TRADING=on su Vercel.</div>}
-        {view.capital?.halted && <div className="warn">Strategia fermata per la perdita massima totale: {view.capital.halted.why}. Riavviandola il limite riparte dal capitale attuale.</div>}
-        {(view.capital?.dayStop || t.dayStop) && <div className="warn">Oggi niente nuovi trade: perdita massima giornaliera superata. Si riparte domani.</div>}
-        {t.brake && <div className="warn">Freno di mercato scattato oggi alle {new Date(t.brake.at).toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit' })}: perdita del giorno {fmtSigned(t.brake.loss)} USDT{t.brake.pct !== null ? ` (${fmtSigned(t.brake.pct)}%)` : ''}, posizioni chiuse e niente nuovi trade fino a domani.</div>}
-        {tickAge !== null && tickAge > 5 * 60000 && <div className="warn">L'ultimo controllo è di {ago(st.lastTick.at)}: il controllo ogni minuto non sta girando. Verifica cron-job.org.</div>}
+        {!st.keys && <div className="warn bad">Mancano le chiavi API di {X}: aggiungi {KEYS_HINT[view.exchange?.id] || 'le chiavi'} su Vercel (solo permesso di trading, mai prelievi).</div>}
+        {st.keys && !st.liveTrading && <div className="warn bad">Gli ordini veri sono bloccati dall'interruttore generale: per partire imposta LIVE_TRADING=on su Vercel.</div>}
+        {view.capital?.halted && <div className="warn bad">Strategia fermata per la perdita massima totale: {view.capital.halted.why}. Riavviandola il limite riparte dal capitale attuale.</div>}
+        {(view.capital?.dayStop || t.dayStop) && <div className="warn bad">Oggi niente nuovi trade: perdita massima giornaliera superata. Si riparte domani.</div>}
+        {t.brake && <div className="warn bad">Freno di mercato scattato oggi alle {new Date(t.brake.at).toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit' })}: perdita del giorno {fmtSigned(t.brake.loss)} USDT{t.brake.pct !== null ? ` (${fmtSigned(t.brake.pct)}%)` : ''}, posizioni chiuse e niente nuovi trade fino a domani.</div>}
+        {tickAge !== null && tickAge > 5 * 60000 && <div className="warn bad">L'ultimo controllo è di {ago(st.lastTick.at)}: il controllo ogni minuto non sta girando. Verifica cron-job.org.</div>}
         {tickAge === null && <div className="warn">Il controllo ogni minuto non è ancora partito: configura cron-job.org (vedi README).</div>}
         <div className="grid2" style={{ marginTop: 10 }}>
           <div className="tile"><div className="lab">Oggi</div><div className="mono" style={{ marginTop: 4 }}>{t.tradingDay ? `${t.prepared}/${view.operable?.ok ?? s.symbols.length} titoli pronti` : 'borsa chiusa'}</div></div>
@@ -355,7 +350,8 @@ export default function Strategy() {
             {view.settings.idxMode !== 'off' && t.mindex?.idx !== null && t.mindex?.idx !== undefined && t.mindex.idx < view.settings.idxMin && <div className="note" style={{ color: 'var(--warn)' }}>{view.settings.idxMode === 'min' ? 'sotto la soglia: oggi niente trade' : `sotto la soglia: massimo ${view.settings.idxPos} posizioni`}</div>}
           </div>
         </div>
-        <button className={`btn ${view.enabled ? 'ghost' : ''}`} style={{ marginTop: 10 }} disabled={busy || (!view.enabled && !st.liveAllowed)} onClick={toggleEnabled}>
+        {armStart && !view.enabled && <div className="warn bad">Da quando confermi la strategia apre e chiude ordini veri sul conto {X}.</div>}
+        <button className={`btn ${view.enabled ? 'ghost' : ''}`} style={{ marginTop: 14 }} disabled={busy || (!view.enabled && !st.liveAllowed)} onClick={toggleEnabled}>
           {view.enabled ? 'Ferma la strategia' : armStart ? 'Confermi? Userà soldi veri' : 'Avvia la strategia'}
         </button>
         {!view.enabled && !st.liveAllowed && <div className="note" style={{ marginTop: 6 }}>Si può avviare quando chiavi API e interruttore generale sono a posto.</div>}
@@ -369,7 +365,7 @@ export default function Strategy() {
           <span className="mono">{view.platform.balance !== null ? `${fmtUsd(view.platform.balance)} USDT` : '—'}</span>
         </div>
         {view.platform.available !== undefined && <div className="kv"><span className="sec">Disponibili · in posizione</span><span className="mono sec">{fmtUsd(view.platform.available)} · {fmtUsd(view.platform.margin)} USDT</span></div>}
-        {view.platform.error && <div className="note" style={{ color: 'var(--short)' }}>{view.platform.error}</div>}
+        {view.platform.error && <div className="warn bad">{view.platform.error}</div>}
 
         <div className="grid2" style={{ marginTop: 12, alignItems: 'start' }}>
           <div className="field">
@@ -417,7 +413,7 @@ export default function Strategy() {
           </div>
         </div>
       )}
-      {msg && <div className="note" style={{ margin: '0 0 12px', color: 'var(--warn)' }}>{msg}</div>}
+      {msg && <div className="note" role="status" style={{ margin: '0 0 14px', color: 'var(--gold-light)' }}>{msg}</div>}
 
       {/* Posizioni aperte */}
       <div className="lab section-title row">
@@ -461,8 +457,7 @@ export default function Strategy() {
             <div className="tile"><div className="lab">Media al giorno</div><div className={`mono big ${avgDay >= 0 ? 'up' : 'down'}`}>{fmtSigned(avgDay)}</div><div className="note">{fmtSigned(avgPct)}% · {fmtUsd(view.totals.n / days.length, 1)} operazioni</div></div>
             <div className="tile"><div className="lab">Migliore · peggiore</div><div className="mono" style={{ marginTop: 4 }}><span className="up">{fmtSigned(bestDay.pnl)}</span> · <span className={worstDay.pnl >= 0 ? 'up' : 'down'}>{fmtSigned(worstDay.pnl)}</span></div><div className="note">{dayFmt(bestDay.day, { day: '2-digit', month: 'short' })} · {dayFmt(worstDay.day, { day: '2-digit', month: 'short' })}</div></div>
           </div>
-          <div className="table-wrap">
-            <table className="tbl">
+          <Table className="days">
               <thead><tr><th>Giorno</th><th>Operazioni</th><th>Vinte</th><th>Risultato</th><th>% capitale</th><th className="barcol"></th></tr></thead>
               <tbody>{days.map(d => (
                 <tr key={d.day}>
@@ -472,8 +467,7 @@ export default function Strategy() {
                   <td className="barcol"><div className="dbar" style={{ width: `${Math.max(3, Math.abs(d.pnl) / maxAbs * 100)}%`, background: d.pnl >= 0 ? 'var(--long)' : 'var(--short)' }} /></td>
                 </tr>
               ))}</tbody>
-            </table>
-          </div>
+            </Table>
         </>
       ) : <div className="card note">Ancora nessuna operazione chiusa. Il riepilogo compare dopo il primo giorno.</div>}
 
@@ -485,8 +479,7 @@ export default function Strategy() {
         {selDay && <button className="chip" onClick={() => setSelDay(null)}>× tutti i giorni</button>}
       </div>
       {shownTrades.length ? (
-        <div className="table-wrap">
-          <table className="tbl clickable">
+        <Table className="trades clickable">
             <thead><tr><th>Titolo</th><th>Tipo</th><th>Giorno</th><th>Entrata</th><th>Uscita</th><th>Motivo</th><th>Risultato</th><th>%</th></tr></thead>
             <tbody>{shownTrades.map(p => {
               const pct = p.pnl / (p.entry * p.qty) * 100
@@ -503,8 +496,7 @@ export default function Strategy() {
                 </tr>
               )
             })}</tbody>
-          </table>
-        </div>
+          </Table>
       ) : <div className="card note">Nessuna operazione chiusa.</div>}
       {shownTrades.length > 0 && <div className="note">Tocca un'operazione (o una posizione aperta) per il grafico della sua giornata.</div>}
       {chartId && <Suspense fallback={null}><PositionChart id={chartId} onClose={() => setChartId(null)} /></Suspense>}

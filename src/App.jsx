@@ -22,7 +22,7 @@ export default function App() {
     <Ctx.Provider value={{ pushOn, setPushOn }}>
       <BrowserRouter>
         <Navbar pushOn={pushOn} />
-        <main className="wrap" style={{ paddingTop: 14 }}>
+        <main className="wrap">
           <Routes>
             <Route path="/impostazioni" element={<Settings />} />
             <Route path="/liquidita" element={<Suspense fallback={<div className="card empty">Apro la sezione…</div>}><Liquidity /></Suspense>} />

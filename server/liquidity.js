@@ -11,7 +11,7 @@ import { getPairs } from './pairs.js'
 import { nyInfo } from './session.js'
 import { ASSET_MAP } from '../shared/assets.js'
 import { isTradingDay } from '../shared/opening.js'
-import { advance, cleanWatch, cleanLiqSettings, followOutcome, wantsSignal, rangeInfo, TF_MS, KINDS, ADVICE, WATCH_DEFAULTS } from '../shared/liquidity.js'
+import { advance, cleanWatch, cleanLiqSettings, followOutcome, settleSignal, wantsSignal, rangeInfo, TF_MS, KINDS, ADVICE, WATCH_DEFAULTS } from '../shared/liquidity.js'
 import { D as O, guard, tradesView, getLiqSettings, apiBlocked, ordersAllowed, LiqError } from './liquidity-orders.js'
 
 export const MAX_WATCH = 40
@@ -47,6 +47,10 @@ async function closedBars(perp, tf, n, now = Date.now()) {
   mem.set(key, out)
   if (mem.size > 400) mem.delete(mem.keys().next().value)
   return out.slice(-n)
+}
+// Candela in corso: solo per mostrarla e per capire se un segnale è già finito, mai per riconoscere le mosse
+async function liveBar(perp, tf, after) {
+  try { await pace(); return (await klines(perp, tf, 2)).filter(b => b.t > after).at(-1) || null } catch { return null }
 }
 async function load(perp, tf) {
   const [bars, b1h, b4h] = [await closedBars(perp, tf, BARS), await closedBars(perp, '1h', 200), await closedBars(perp, '4h', 200)]
@@ -87,6 +91,25 @@ export async function refresh(perp, w, { minRR, now = Date.now() }) {
   return { fresh, infos: r.infos.filter(x => !x.warm), price, zones: r.zones, atr: r.atr }
 }
 
+// Segnali ancora aperti: ogni minuto si guarda anche il prezzo attuale, senza aspettare la chiusura della candela
+async function settleByPrice(watch) {
+  const states = await allStates(), ids = Object.entries(states).filter(([p]) => watch[p]).flatMap(([, st]) => st.open || [])
+  if (!ids.length) return 0
+  const [rows, prices] = await Promise.all([q(db().from('wt_meta').select('key, value').in('key', ids.slice(0, 200).map(id => SIG + id))), allTickers()])
+  const done = new Set()
+  for (const { key, value: g } of rows) {
+    if (!g || !recentlyFollowed(g)) continue
+    const x = settleSignal(g, { price: prices[g.symbol] })
+    if (!x.outcome) continue
+    if (!g.outcome) await setMeta(key, x)
+    done.add(g.id)
+  }
+  for (const [p, st] of Object.entries(states)) if (st.open?.some(id => done.has(id))) await setMeta(STATE + p, { ...st, open: st.open.filter(id => !done.has(id)) })
+  return done.size
+}
+// il prezzo da solo basta a decidere l'esito se le candele prima sono già state guardate (niente buchi dopo un'interruzione)
+const recentlyFollowed = (g, now = Date.now()) => now - Math.max(g.checkedT || 0, g.t) < 3 * TF_MS[g.tf || '5m']
+
 // ---------- Notifiche ----------
 const px = p => (p >= 1000 ? p.toFixed(1) : p >= 100 ? p.toFixed(2) : p >= 1 ? p.toFixed(3) : p.toPrecision(4))
 const guide = k => `/liquidita?tab=guida&k=${k}`
@@ -119,7 +142,7 @@ O.notify = p => pushAll([{ ...p, url: `/liquidita?s=${p.perp}` }]).catch(() => {
 O.context = async (perp, tf) => {
   const w = (await getWatch())[perp]
   const c = await compute(perp, w?.tf || (tf === '15m' ? '15m' : '5m'), w)
-  return { zones: c.zones, atr: c.atr }
+  return { zones: c.zones, atr: c.atr, bars: c.bars }
 }
 
 // ---------- Giro ogni minuto ----------
@@ -156,6 +179,7 @@ export async function runLiquidity({ budgetMs = 45000 } = {}) {
     }
     await Promise.all([worker(), worker(), worker()])
     out.left = queue.length
+    try { out.settled = await settleByPrice(watch) } catch (e) { out.errors.push(`esiti: ${e.message}`) }
     // titoli non più seguiti con segnali ancora aperti: si completa solo l'esito, ogni quarto d'ora
     if (new Date().getUTCMinutes() % 15 === 1) for (const [perp, st] of Object.entries(states).filter(([p, x]) => !watch[p] && x.open?.length).slice(0, 5)) {
       if (Date.now() - t0 > budgetMs) break
@@ -180,7 +204,13 @@ export async function liqView() {
   ])
   const list = Object.entries(watch).map(([symbol, w]) => {
     const st = states[symbol]
-    return { symbol, name: ASSET_MAP[short(symbol)]?.name || short(symbol), watch: w, price: prices[symbol] ?? st?.price ?? null, zones: st?.zones || [], ranges: st?.ranges || [], pend: (st?.eng?.pend || []).map(p => ({ type: p.type, side: p.zone.side, name: p.zone.names[0] })), last: st?.eng?.last || null, at: st?.at || null, lastT: st?.eng?.lastT || null, err: st?.err || null, blocked: blocked[symbol] || null }
+    // l'ultima mossa è ancora valida? (segnale ancora aperto, o visto prima di seguire il titolo e non ancora finito)
+    const last = st?.eng?.last || null, p0 = prices[symbol] ?? st?.price ?? null
+    if (last?.type === 'segnale') {
+      const w0 = (st.warm || []).find(x => x.t === last.t && x.kind === last.kind)
+      last.done = w0 ? !!settleSignal(w0, { price: p0 }).outcome : !(st.open || []).includes(`${last.t + TF_MS[w.tf]}:${symbol}:${last.kind}`)
+    }
+    return { symbol, name: ASSET_MAP[short(symbol)]?.name || short(symbol), watch: w, price: prices[symbol] ?? st?.price ?? null, zones: st?.zones || [], ranges: st?.ranges || [], pend: (st?.eng?.pend || []).map(p => ({ type: p.type, side: p.zone.side, name: p.zone.names[0] })), last, at: st?.at || null, lastT: st?.eng?.lastT || null, err: st?.err || null, blocked: blocked[symbol] || null }
   })
   return {
     list, settings: s, trades: await tradesView(prices), last, allowed: ordersAllowed(), devices: Object.keys(devices || {}).length, max: MAX_WATCH,
@@ -198,11 +228,19 @@ export async function liqChart(perp, tf0, sigId = null) {
   const w = (await getWatch())[perp] || null, tf = w?.tf || (tf0 === '15m' ? '15m' : '5m')
   const [c, saved, blocked, tick] = await Promise.all([compute(perp, tf, w), listSignals({ symbol: perp, limit: 60 }), apiBlocked(), allTickers().catch(() => ({}))])
   if (c.bars.length < 80) throw new LiqError('Poche candele disponibili su Bitunix per questo titolo')
-  const focus = sigId ? saved.find(x => x.id === sigId) || await getMeta(SIG + sigId) : null
-  const price = tick[perp] ?? c.bars.at(-1).c, warm = [...(c.row?.eng?.tf === tf ? c.row?.warm || [] : []), ...c.signals].filter(x => x.warm)
+  let focus = sigId ? saved.find(x => x.id === sigId) || await getMeta(SIG + sigId) : null
+  const live = await liveBar(perp, tf, c.bars.at(-1).t), price = tick[perp] ?? live?.c ?? c.bars.at(-1).c, warm0 = [...(c.row?.eng?.tf === tf ? c.row?.warm || [] : []), ...c.signals].filter(x => x.warm)
+  // finito = stop o target toccati (candele chiuse, candela in corso o prezzo attuale) oppure scaduto; l'esito si salva subito
+  const settle = async g => {
+    const x = settleSignal(g, { bars: c.bars, live, price, tf: g.tf || tf })
+    if (x.outcome && !g.outcome && g.id && c.bars[0].t <= Math.max(g.checkedT || 0, g.t)) await setMeta(SIG + g.id, x).catch(() => {})
+    return x
+  }
+  const [signals, warm] = await Promise.all([saved, warm0].map(l => Promise.all(l.filter(x => x.t >= c.bars[0].t).map(settle))))
+  if (focus) focus = signals.find(x => x.id === focus.id) || (focus.symbol === perp ? await settle(focus) : null)
   return {
-    symbol: perp, name: ASSET_MAP[short(perp)]?.name || short(perp), tf, watch: w, defaults: WATCH_DEFAULTS, price, bars: c.bars, atr: c.atr, zones: near(c.zones, price, 8), ranges: c.ranges, past: c.state.past,
-    pend: c.state.pend.map(p => ({ type: p.type, side: p.zone.side, name: p.zone.names[0], x: p.x, t: p.first.t })), signals: saved.filter(x => x.t >= c.bars[0].t), warm: warm.filter(x => x.t >= c.bars[0].t), focus: focus?.symbol === perp ? focus : null, blocked: blocked[perp] || null, at: Date.now(),
+    symbol: perp, name: ASSET_MAP[short(perp)]?.name || short(perp), tf, watch: w, defaults: WATCH_DEFAULTS, price, bars: c.bars, live, atr: c.atr, zones: near(c.zones, price, 8), ranges: c.ranges, past: c.state.past,
+    pend: c.state.pend.map(p => ({ type: p.type, side: p.zone.side, name: p.zone.names[0], x: p.x, t: p.first.t })), signals, warm, focus, blocked: blocked[perp] || null, at: Date.now(),
   }
 }
 export async function listSignals({ symbol = null, limit = 500 } = {}) {
@@ -210,17 +248,22 @@ export async function listSignals({ symbol = null, limit = 500 } = {}) {
 }
 // Storico completo in forma leggera per elenco e statistiche (fino a 5000 segnali, i più recenti)
 const LIGHT = ['id', 'symbol', 'kind', 'side', 'grade', 'at', 'tf', 'rr', 'outcome', 'R', 'advice', 'good', 'truth']
+const FOLLOW = ['t', 'entry', 'stop', 'targets', 'checkedT'] // servono solo a capire se un segnale aperto è già finito
 export async function signalHistory() {
-  const out = [], cols = ['key', ...LIGHT.map(k => `${k}:value->${k}`)].join(', ')
+  const out = [], cols = ['key', ...[...LIGHT, ...FOLLOW].map(k => `${k}:value->${k}`)].join(', ')
   for (let i = 0; i < 5; i++) {
     const page = c => db().from('wt_meta').select(c).like('key', `${SIG}%`).order('key', { ascending: false }).range(i * 1000, i * 1000 + 999)
     const r = await page(cols)
     // se la lettura dei soli campi non riesce si leggono le righe intere
-    const rows = r.error ? (await q(page('key, value'))).map(x => Object.fromEntries(LIGHT.map(k => [k, x.value?.[k] ?? null]))) : r.data
+    const rows = r.error ? (await q(page('key, value'))).map(x => Object.fromEntries([...LIGHT, ...FOLLOW].map(k => [k, x.value?.[k] ?? null]))) : r.data
     out.push(...rows)
     if (rows.length < 1000) break
   }
-  return out
+  const prices = out.some(x => !x.outcome) ? await allTickers().catch(() => ({})) : {}
+  return out.map(x => {
+    const y = x.outcome ? x : settleSignal(x, { price: prices[x.symbol] })
+    return Object.fromEntries(LIGHT.map(k => [k, y[k] ?? null]))
+  })
 }
 // Segui, cambia regole o disegni, oppure smetti di seguire (watch: null)
 export async function setWatch(perp, watch) {

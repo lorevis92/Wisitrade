@@ -2,6 +2,7 @@
 // Tutti i valori sono calcolati sul server con i soli dati noti in quel minuto (shared/analysis.js).
 import { useMemo, useState } from 'react'
 import { fmtSigned } from '../lib/api.js'
+import Table from './Table.jsx'
 import { MOMENTS, INDEX_PARTS, quartiles, toCsv } from '@shared/analysis.js'
 
 const n2 = (v, d = 2) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : v.toFixed(d).replace('.', ','))
@@ -35,12 +36,10 @@ const CROWD = { stessa: 'con la maggioranza', contro: 'contro la maggioranza', p
 
 function Tbl({ head, rows }) {
   return (
-    <div className="table-wrap" style={{ marginTop: 6 }}>
-      <table className="tbl">
+    <Table className="fit">
         <thead><tr>{head.map(h => <th key={h}>{h}</th>)}</tr></thead>
         <tbody>{rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className={j === 0 ? 'sec' : c?.cls}>{c?.v ?? c}</td>)}</tr>)}</tbody>
-      </table>
-    </div>
+    </Table>
   )
 }
 const money = v => ({ v: `${fmtSigned(v)}`, cls: v >= 0 ? 'up' : 'down' })

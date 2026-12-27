@@ -60,7 +60,7 @@ export function SymbolPicker({ symbols, onChange, off = null, X = null }) {
         <button className="chip" onClick={() => onChange(TOP10)}>i 10 principali</button>
       </div>
       <div className="field" style={{ marginTop: 8 }}>
-        <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Cerca per simbolo o nome, es. NVDA o Nvidia" style={{ fontFamily: 'var(--font-ui)' }} />
+        <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Cerca per simbolo o nome, es. NVDA o Nvidia" />
       </div>
       {q && <div className="chips" style={{ marginTop: 6 }}>
         <span className="note" style={{ alignSelf: 'center' }}>{shown.length} trovati</span>
@@ -86,7 +86,7 @@ export function SymbolPicker({ symbols, onChange, off = null, X = null }) {
 // Regole della strategia (sezione richiudibile)
 export function RulesCard({ s, set, showFee, feeLabel = 'Commissione per lato', sim = false, X = 'Bitunix', off = null }) {
   return (
-    <details className="card">
+    <details className="card rules">
       <summary className="lab" style={{ cursor: 'pointer' }}>Regole della strategia · tocca per modificare</summary>
       <div className="grid2" style={{ marginTop: 12, alignItems: 'start' }}>
         <Select label="Segnale: movimento dall'apertura" value={s.movePct} options={OPTIONS.movePct} fmt={v => `${num(v)}% (entrata a ${num(+(v * 1.25).toFixed(3))}%)`} onChange={v => set('movePct', v)} />
@@ -174,9 +174,9 @@ export function PresetsCard({ current, onLoad }) {
       <summary className="lab" style={{ cursor: 'pointer' }}>Impostazioni salvate · {list.length} {list.length === 1 ? 'versione' : 'versioni'}</summary>
       <div className="row" style={{ marginTop: 12 }}>
         <div className="field" style={{ flex: 1 }}>
-          <input value={name} maxLength={60} onChange={e => setName(e.target.value)} placeholder="Nome, es. stop 1,25 leva 8x" style={{ fontFamily: 'var(--font-ui)' }} />
+          <input value={name} maxLength={60} onChange={e => setName(e.target.value)} placeholder="Nome, es. stop 1,25 leva 8x" />
         </div>
-        <button className="btn" style={{ width: 'auto' }} disabled={busy || !name.trim()}
+        <button className="btn ghost" style={{ width: 'auto' }} disabled={busy || !name.trim()}
           onClick={() => act(async () => {
             const r = await post('/api/presets', { name: name.trim(), settings: current })
             if (r.exists) { setExists({ name: name.trim(), activeIn: r.activeIn || [] }); return }
@@ -198,7 +198,7 @@ export function PresetsCard({ current, onLoad }) {
         onClick={() => { onLoad(data.defaults, 'default'); setMsg(data.defaultId ? 'Caricate le impostazioni di default (la versione scelta come default).' : 'Caricate le impostazioni di default.') }}>
         Ripristina impostazioni di default
       </button>
-      {msg && <div className="note" style={{ marginTop: 6, color: 'var(--warn)' }}>{msg}</div>}
+      {msg && <div className="note" style={{ marginTop: 6, color: 'var(--gold-light)' }}>{msg}</div>}
       {list.length > 0 && <div style={{ marginTop: 10 }}>
         {list.map(p => (
           <div key={p.id} className="preset">
@@ -247,7 +247,7 @@ export function ExposureInfo({ s, sz, mins, X = 'Bitunix' }) {
   const cap = sz.capital || 0
   const under = mins ? (s.symbols || []).filter(x => mins[x] && sz.notional < mins[x] * 1.05) : []
   return (
-    <div className="card" style={{ padding: '10px 14px', marginTop: 10 }}>
+    <div className="card">
       <div className="kv" style={{ borderTop: 0 }}><span className="sec">Margine a trade</span><span className="mono">{fmtUsdLocal(sz.margin)} USDT ({num(s.marginPct)}%)</span></div>
       <div className="kv"><span className="sec">Valore della posizione</span><span className="mono">{fmtUsdLocal(sz.notional)} USDT ({s.leverage}x)</span></div>
       <div className="kv"><span className="sec">Esposizione massima (margine × leva × posizioni)</span><span className="mono">{expo !== null ? `${fmtUsdLocal(expo, 0)} USDT · ${cap > 0 ? Math.round(expo / cap * 100) : '—'}% del capitale` : 'senza limite di posizioni'}</span></div>

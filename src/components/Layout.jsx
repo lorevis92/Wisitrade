@@ -1,53 +1,37 @@
-import { useState } from 'react'
-import { NavLink, Link, useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import Icon from './Icon.jsx'
 
-function Logo() {
-  const [img, setImg] = useState(true)
+// Il rosso dell'app sta solo qui, in WISI
+const Logo = () => <Link to="/" className="logo" aria-label="Wisi Trade"><b>WISI</b> TRADE</Link>
+
+// Menu sempre visibile: in basso sul telefono (sotto il pollice), in alto sul computer
+export function Navbar({ pushOn }) {
+  const at = useLocation().pathname, on = at.startsWith('/impostazioni') ? 2 : at.startsWith('/liquidita') ? 1 : 0
+  const items = [['/', 'chart', 'Strategia'], ['/liquidita', 'drop', 'Liquidità'], ['/impostazioni', 'gear', 'Impostazioni']]
   return (
-    <Link to="/" className="logo">
-      {img
-        ? <img src="/logo-wisitrade.png" alt="Wisi Trade" onError={() => setImg(false)} />
-        : <span>WISI<b>TRADE</b></span>}
-    </Link>
+    <>
+      <header className="nav"><div className="wrap nav-top"><Logo /></div></header>
+      <Menu items={items} on={on} pushOn={pushOn} />
+    </>
   )
 }
-
-// Menu semplice sempre visibile: Strategia (la pagina iniziale), Liquidità e Impostazioni (con lo stato delle notifiche).
-export function Navbar({ pushOn }) {
-  const loc = useLocation()
-  const onSettings = loc.pathname.startsWith('/impostazioni'), onLiq = loc.pathname.startsWith('/liquidita')
+function Menu({ items, on, pushOn }) {
   return (
-    <header className="nav">
-      <div className="wrap">
-        <div className="nav-top">
-          <Logo />
-          <nav className="nav-links" aria-label="Sezioni">
-            <Link to="/" className={`nav-link ${onSettings || onLiq ? '' : 'active'}`}>Strategia</Link>
-            <Link to="/liquidita" className={`nav-link ${onLiq ? 'active' : ''}`}>Liquidità</Link>
-            <NavLink to="/impostazioni" className={`nav-link ${onSettings ? 'active' : ''}`} aria-label={`Impostazioni · notifiche ${pushOn ? 'attive' : 'spente'}`}>
-              <span className="nav-gear" aria-hidden="true">⚙</span><span className="nav-label">Impostazioni</span> <span className={`dot ${pushOn ? '' : 'off'}`} />
-            </NavLink>
-          </nav>
-        </div>
-      </div>
-    </header>
+    <nav className="nav-links" aria-label="Sezioni">
+      {items.map(([to, icon, t], i) => (
+        <Link key={to} to={to} className={`nav-link ${on === i ? 'active' : ''}`} aria-current={on === i ? 'page' : undefined} aria-label={i === 2 ? `Impostazioni · notifiche ${pushOn ? 'attive' : 'spente'}` : undefined}>
+          <Icon name={icon} size={22} /><span>{t}</span>{i === 2 && <span className={`dot ${pushOn ? '' : 'off'}`} />}
+        </Link>
+      ))}
+    </nav>
   )
 }
 
 export function Footer() {
-  const [img, setImg] = useState(true)
   return (
     <footer className="footer">
       <div className="wrap">
-        <div className="row" style={{ flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            {img
-              ? <img src="/logo-wisiverse.png" alt="WiSiVERSE" onError={() => setImg(false)} />
-              : <span className="brand">WiSi<b>VERSE</b></span>}
-            <span style={{ fontSize: 11, color: 'var(--text-sec)' }}>Part of the WiSiVERSE ecosystem</span>
-          </div>
-          <a href="https://wisiverse.com" target="_blank" rel="noreferrer">wisiverse.com →</a>
-        </div>
+        <div className="row"><span><span className="brand">WiSi<b>VERSE</b></span> Part of the WiSiVERSE ecosystem</span><a href="https://wisiverse.com" target="_blank" rel="noreferrer">wisiverse.com</a></div>
         <p className="disclaimer">
           Wisi Trade esegue la strategia Apertura USA con regole automatiche. La sezione Liquidità sorveglia e avvisa: lì decidi e apri tu. Non è consulenza finanziaria. Il trading con leva può far perdere più del capitale investito. La modalità Reale apre e chiude ordini veri sui tuoi conti Bitunix e Bitget: usala con somme che puoi permetterti di perdere.
         </p>

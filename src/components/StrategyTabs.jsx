@@ -4,7 +4,7 @@ const MODES = [['sim', 'Simulazione'], ['live', 'Reale']]
 // liveLabel: nome della scheda Reale (la strategia opera su più exchange: l'exchange si sceglie sotto)
 export default function StrategyTabs({ mode, setMode, style, liveLabel }) {
   return (
-    <div className="seg" style={{ marginBottom: 12, ...style }}>
+    <div className="seg" style={style}>
       {MODES.map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{k === 'live' && liveLabel ? liveLabel : l}</button>)}
     </div>
   )

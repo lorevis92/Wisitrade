@@ -10,6 +10,7 @@ import { Select, RulesCard, PresetsCard, MarginField, PositionsField, ExposureIn
 import CalendarOverview from '../components/CalendarOverview.jsx'
 const TradeChart = lazy(() => import('../components/TradeChart.jsx')) // libreria dei grafici solo quando si apre un trade
 import Analysis from '../components/Analysis.jsx'
+import Table from '../components/Table.jsx'
 import { SimSphere } from '../components/Sphere.jsx'
 import { EXCHANGES, EX_LIST } from '@shared/venues.js'
 
@@ -22,8 +23,7 @@ function CompareCard({ c }) {
   return (
     <div className="card">
       <div className="lab">Bitunix e Bitget affiancati · {dShort(c.from)} → {dShort(c.to)} · capitale {fmtUsd(c.capital)} USDT</div>
-      <div className="table-wrap" style={{ marginTop: 8 }}>
-        <table className="tbl">
+      <Table>
           <thead><tr><th>Exchange</th><th>Periodo con dati</th><th>Trade</th><th>Vinti</th><th>Risultato</th><th>%</th><th>Costi</th><th>Commissioni</th><th>Funding</th><th>Slittamento</th><th>Peggior calo</th><th>Titoli con dati</th></tr></thead>
           <tbody>{c.list.map(r => r.error ? (
             <tr key={r.ex}><td><b>{r.name}</b></td><td colSpan={11} className="sec">{r.error}</td></tr>
@@ -39,8 +39,7 @@ function CompareCard({ c }) {
               <td>{r.withData} su {r.symbols}{r.excluded ? ` (${r.excluded} esclusi)` : ''}</td>
             </tr>
           ))}</tbody>
-        </table>
-      </div>
+        </Table>
       <div className="note">Stesse impostazioni (quelle di questa pagina) e stesso periodo; ogni exchange con i suoi dati, limiti, minimo per ordine e titoli operabili. Se un exchange non ha dati per tutto il periodo, i suoi numeri valgono solo sui giorni indicati.</div>
     </div>
   )
@@ -87,8 +86,8 @@ function ArchiveCard({ status, onStatus, onAuthError, ex = 'bitunix' }) {
     <div className="card">
       <div className="lab">Archivio dati {X} · candele da 1 minuto</div>
       {status.first
-        ? <div style={{ fontSize: 16, fontWeight: 800, marginTop: 4 }}>Periodo disponibile su {X}: dal {dShort(status.first)} al {dShort(status.last)}</div>
-        : <div style={{ fontSize: 16, fontWeight: 800, marginTop: 4 }}>Archivio vuoto</div>}
+        ? <div className="headline">Periodo disponibile su {X}: dal {dShort(status.first)} al {dShort(status.last)}</div>
+        : <div className="headline">Archivio vuoto</div>}
       <p className="body">
         {avail.length} titoli su {status.symbols.length} con dati{unavailable.length ? ` (${unavailable.map(x => x.symbol).join(', ')}: perpetual non disponibile su ${X})` : ''}.
         {status.half && status.half > status.first ? ` I titoli entrano man mano che ${X} li quota: metà dei titoli ha dati dal ${dShort(status.half)}.` : ''}
@@ -100,14 +99,13 @@ function ArchiveCard({ status, onStatus, onAuthError, ex = 'bitunix' }) {
       {status.missing > 0 && (
         filling
           ? <button className="btn ghost" style={{ marginTop: 10 }} onClick={() => { stop.current = true }}>Ferma dopo questo blocco</button>
-          : <button className="btn" style={{ marginTop: 10 }} onClick={fill}>Completa lo scaricamento</button>
+          : <button className="btn ghost" style={{ marginTop: 10 }} onClick={fill}>Completa lo scaricamento</button>
       )}
       {progress && <div className="note" style={{ marginTop: 6, color: 'var(--warn)' }}>{progress}</div>}
       {filling && <div className="note">Ogni blocco dura fino a 3 minuti. Tieni la pagina aperta; se la chiudi riparte da dove si è fermato.</div>}
       <details style={{ marginTop: 10 }}>
         <summary className="lab" style={{ cursor: 'pointer' }}>Titolo per titolo</summary>
-        <div className="table-wrap" style={{ marginTop: 8 }}>
-          <table className="tbl">
+        <Table>
             <thead><tr><th>Titolo</th><th>Su {X} dal</th><th>Archivio</th><th>Giorni</th><th>Note</th></tr></thead>
             <tbody>{status.symbols.map(x => (
               <tr key={x.symbol}>
@@ -118,8 +116,7 @@ function ArchiveCard({ status, onStatus, onAuthError, ex = 'bitunix' }) {
                 <td className="sec">{x.unavailable ? 'non disponibile' : !x.checked ? 'da controllare' : x.missing ? `mancano ${x.missing}` : 'completo'}{x.partial ? ` · ${x.partial} parziali` : ''}</td>
               </tr>
             ))}</tbody>
-          </table>
-        </div>
+          </Table>
       </details>
     </div>
   )
@@ -134,7 +131,7 @@ function Equity({ daily, capital }) {
   const up = pts.at(-1) >= capital
   return (
     <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" style={{ width: '100%', height: 90, display: 'block', marginTop: 8 }}>
-      <line x1="0" x2={W} y1={y0} y2={y0} stroke="#23304D" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+      <line x1="0" x2={W} y1={y0} y2={y0} stroke="#3A3020" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
       <polyline points={xy} fill="none" stroke={up ? 'var(--long)' : 'var(--short)'} strokeWidth="2" vectorEffect="non-scaling-stroke" />
     </svg>
   )
@@ -148,7 +145,7 @@ function LimitEvents({ r }) {
   const on = [s.maxDayLoss > 0 && `giornaliera ${num(s.maxDayLoss)}%`, s.brakePct > 0 && `freno ${num(s.brakePct)}%`, s.maxTotalLoss > 0 && `totale ${num(s.maxTotalLoss)}%`].filter(Boolean)
   const hm2 = m => `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`
   return (
-    <div className="card" style={{ padding: '10px 14px' }}>
+    <div className="card">
       <div className="row"><span className="lab">Limiti di perdita e freno</span><span className="mono">{on.length ? `${ev.length} volte` : 'spenti'}</span></div>
       {on.length > 0 && <div className="note">Attivi: {on.join(' · ')}.{!ev.length ? ' Non sono mai scattati.' : ''}</div>}
       {Object.keys(EVENT_NAME).map(t => { const n = ev.filter(e => e.type === t).length; return n ? <div key={t} className="kv"><span className="sec">{EVENT_NAME[t]}</span><span className="mono">{n}</span></div> : null })}
@@ -180,7 +177,7 @@ function SimSetup({ r }) {
   }).filter(x => x.n)
   const compound = s.capitalMode !== 'fixed' // capitale dedicato in Simulazione = 100% del saldo della simulazione
   return (
-    <div className="card" style={{ padding: '10px 14px' }}>
+    <div className="card">
       <div className="row"><span className="lab">Titoli usati</span><span className="mono">{syms.length}</span></div>
       {groups.map(x => (
         <div key={x.g} className="kv"><span className="sec">{GROUP_NAME[x.g]}</span><span className="mono">{x.n}{x.data < x.n ? ` · ${x.data} con dati nel periodo` : ''}</span></div>
@@ -236,28 +233,26 @@ function Results({ r, onTrade }) {
       </div>
       <SimSetup r={r} />
       <LimitEvents r={r} />
-      <div className="card" style={{ padding: '10px 14px' }}>
+      <div className="card">
         <div className="row"><span className="lab">Costi</span><span className="mono down">−{fmtUsd(r.costs ?? r.fees)} USDT</span></div>
         <div className="kv"><span className="sec">Commissioni (entrata e uscita, sul valore della posizione)</span><span className="mono">{fmtUsd(r.fees)}</span></div>
         <div className="kv"><span className="sec">Funding stimato</span><span className="mono">{fmtUsd(r.funding ?? 0)}</span></div>
         <div className="kv"><span className="sec">Slittamento</span><span className="mono">{fmtUsd(r.slippage ?? 0)}</span></div>
         {r.mmrFrom && Object.values(r.mmrFrom).includes('impostato') && <div className="note" style={{ color: 'var(--warn)' }}>Margine di mantenimento non disponibile da {r.exName || 'Bitunix'} per {Object.entries(r.mmrFrom).filter(([, v]) => v === 'impostato').map(([k]) => k).join(', ')}: usato quello impostato.</div>}
       </div>
-      <div className="card" style={{ padding: '10px 14px' }}>
+      <div className="card">
         <div className="row"><span className="lab">Saldo nel tempo</span></div>
         <Equity daily={r.daily} capital={r.capital} />
         {best && <div className="note">Giorno migliore <span className="up mono">{fmtSigned(best.pnl)}</span> ({dShort(best.day)}) · peggiore <span className={`mono ${worst.pnl >= 0 ? 'up' : 'down'}`}>{fmtSigned(worst.pnl)}</span> ({dShort(worst.day)})</div>}
       </div>
 
       <div className="lab section-title">Motivi d'uscita</div>
-      <div className="table-wrap">
-        <table className="tbl">
+      <Table className="fit">
           <thead><tr><th>Motivo</th><th>Trade</th><th>Vinti</th><th>Risultato</th></tr></thead>
           <tbody>{r.reasons.map(x => (
             <tr key={x.reason}><td className="sec">{x.reason}</td><td>{x.n}</td><td>{x.wins} su {x.n}</td><td className={x.pnl >= 0 ? 'up' : 'down'}>{fmtSigned(x.pnl)} USDT</td></tr>
           ))}</tbody>
-        </table>
-      </div>
+        </Table>
 
       <div className="lab section-title">Giorno per giorno · {days.length} giorni con operazioni</div>
       {(() => {
@@ -266,8 +261,7 @@ function Results({ r, onTrade }) {
         return (c.vero + c.parte + c.lista) ? <div className="note" style={{ margin: '0 0 8px' }}>Ordine dei segnali dello stesso minuto: {c.vero} giorni con l'ordine vero{c.parte ? `, ${c.parte} in parte` : ''}, {c.lista} con l'ordine della lista (dati al secondo mancanti)</div> : null
       })()}
       {days.length ? (
-        <div className="table-wrap">
-          <table className="tbl">
+        <Table className="days">
             <thead><tr><th>Giorno</th><th>Operazioni</th><th>Vinte</th><th>Risultato</th><th>%</th><th>Ordine</th><th className="barcol"></th></tr></thead>
             <tbody>{days.map(d => (
               <tr key={d.day}>
@@ -278,8 +272,7 @@ function Results({ r, onTrade }) {
                 <td className="barcol"><div className="dbar" style={{ width: `${Math.max(3, Math.abs(d.pnl) / maxAbs * 100)}%`, background: d.pnl >= 0 ? 'var(--long)' : 'var(--short)' }} /></td>
               </tr>
             ))}</tbody>
-          </table>
-        </div>
+          </Table>
       ) : <div className="card note">Nessuna operazione nel periodo.</div>}
 
       <div className="lab section-title row" ref={tradesRef}>
@@ -291,8 +284,7 @@ function Results({ r, onTrade }) {
       </div>
       {trades.length ? (
         <>
-          <div className="table-wrap">
-            <table className="tbl clickable">
+          <Table className="trades clickable">
               <thead><tr><th>Titolo</th><th>Tipo</th><th>Giorno</th><th>Entrata</th><th>Uscita</th><th>Motivo</th><th>Risultato</th><th>%</th></tr></thead>
               <tbody>{trades.slice(0, shown).map(t => (
                 <tr key={t.id} onClick={() => onTrade(t)}>
@@ -306,8 +298,7 @@ function Results({ r, onTrade }) {
                   <td className={t.pnl >= 0 ? 'up' : 'down'}>{fmtSigned(t.pct)}%</td>
                 </tr>
               ))}</tbody>
-            </table>
-          </div>
+            </Table>
           <div className="note" style={{ marginTop: 6 }}>Tocca un trade per vedere il grafico della sua giornata.</div>
           {shown < trades.length && <button className="btn ghost" style={{ marginTop: 8 }} onClick={() => setShown(n => n + 200)}>Mostra altri ({trades.length - shown})</button>}
         </>
@@ -447,7 +438,7 @@ export default function Simulation({ onAuthError }) {
 
   return (
     <>
-      <div className="seg small" style={{ marginBottom: 12 }}>
+      <div className="seg small">
         {EX_LIST.map(e => <button key={e} className={ex === e ? 'on' : ''} disabled={busy} onClick={() => setEx(e)}>Simula su {EXCHANGES[e].name}</button>)}
       </div>
       <ArchiveCard key={ex} ex={ex} status={status} onStatus={st => st && setStatus(st)} onAuthError={onAuthError} />
@@ -510,7 +501,7 @@ export default function Simulation({ onAuthError }) {
         <div className="note">Il minimo per ordine di {X} vale anche qui: i trade sotto il minimo non si aprono, come nel Reale.</div>
       </div>
 
-      <button className="btn ghost" style={{ marginBottom: 12 }} disabled={aligning || busy} onClick={() => alignLive(ex)}>{aligning ? 'Carico le regole del Reale…' : `Usa regole e titoli del Reale ${X}`}</button>
+      <button className="btn ghost" disabled={aligning || busy} onClick={() => alignLive(ex)}>{aligning ? 'Carico le regole del Reale…' : `Usa regole e titoli del Reale ${X}`}</button>
       <RulesCard s={s} set={set} showFee={false} sim X={X} />
       <PresetsCard current={normalizeSettings(s)} onLoad={st => setS(normalizeSettings(st))} />
 
@@ -537,7 +528,7 @@ export default function Simulation({ onAuthError }) {
           <button className="btn ghost" disabled={busy || cmpBusy || !range || !s.symbols.length || !(+capital > 0)} onClick={compare}>{cmpBusy ? 'Confronto…' : 'Confronta Bitunix e Bitget'}</button>
         </div>
         {(live || result) && <SimSphere live={live} result={result} capital={+capital} />}
-        {err && <div className="note" style={{ color: 'var(--short)', marginTop: 6 }}>{err}</div>}
+        {err && <div className="warn bad">{err}</div>}
         <p className="note" style={{ marginTop: 8 }}>Stesso motore del Reale, minuto per minuto, sulle candele da 1 minuto di {X}. Con slittamento, funding e liquidazione (margine isolato, margine di mantenimento e leva massima di {X}): un trade liquidato perde tutto il margine.</p>
       </div>
 

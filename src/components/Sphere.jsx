@@ -3,10 +3,10 @@
 // Disegno su canvas 2D con requestAnimationFrame: si ferma da solo quando la sfera non è visibile o la scheda è nascosta.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { fmtSigned, fmtUsd } from '../lib/api.js'
+import { FONT, FONT_DISPLAY } from '../lib/theme.js'
 
-const COL = { long: [0, 229, 199], short: [255, 92, 122], calm: [118, 132, 168] }
-const FONT_UI = 'Syne, system-ui, sans-serif'
-const FONT_NUM = '"DM Mono", ui-monospace, monospace'
+const COL = { long: [25, 230, 208], short: [255, 79, 123], calm: [168, 148, 108] }
+const FONT_UI = FONT, FONT_NUM = FONT
 const TAU = Math.PI * 2
 const HMAX = 0.5 // altezza massima del deposito, in frazioni del raggio
 const lerp = (a, b, t) => a + (b - a) * t
@@ -107,7 +107,7 @@ function land(sc, b) {
 // esplosione in piccole particelle (segnale rimasto fuori)
 function burst(sc, b) {
   b.dead = true
-  const n = 14, col = [245, 184, 61]
+  const n = 14, col = [235, 211, 154]
   for (let i = 0; i < n && sc.drops.length < 160; i++) {
     const ang = (i / n) * TAU + Math.random() * 0.4, sp = sc.geo.R * (0.25 + Math.random() * 0.45)
     sc.drops.push({ x: b.x + Math.cos(ang) * b.r * 0.6, y: b.y + Math.sin(ang) * b.r * 0.6, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, life: 1, r: 1.2 + Math.random() * 1.4, col: i % 3 ? COL.calm : col, g: 0.35 })
@@ -233,7 +233,7 @@ function draw(ctx, sc) {
   // corpo della sfera
   ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU)
   gr = ctx.createRadialGradient(cx - R * 0.32, cy - R * 0.38, R * 0.05, cx, cy, R)
-  gr.addColorStop(0, '#1B2338'); gr.addColorStop(0.55, '#0E1320'); gr.addColorStop(1, `rgb(${[11, 15, 25].map((v, i) => Math.round(lerp(v, m[i], 0.16 + 0.12 * mAbs))).join(',')})`)
+  gr.addColorStop(0, '#211D15'); gr.addColorStop(0.55, '#100F10'); gr.addColorStop(1, `rgb(${[8, 8, 11].map((v, i) => Math.round(lerp(v, m[i], 0.16 + 0.12 * mAbs))).join(',')})`)
   ctx.fillStyle = gr; ctx.fill()
 
   ctx.save()
@@ -265,7 +265,7 @@ function draw(ctx, sc) {
 function drawRing(ctx, sc, m) {
   const { cx, cy, R, pad } = sc.geo, rr = R + pad * 0.48, ring = sc.ring
   ctx.beginPath(); ctx.arc(cx, cy, rr, 0, TAU)
-  ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(154,166,194,0.13)'; ctx.stroke()
+  ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(200,169,106,0.13)'; ctx.stroke()
   ctx.lineCap = 'round'
   if (ring.indet) {
     const a0 = ring.spin, len = 1.1 + 0.6 * Math.sin(sc.t * 2.1)
@@ -315,7 +315,7 @@ function drawDeposit(ctx, sc) {
     if (yBot - yTop >= R * 0.24 && half > R * 0.3) {
       ctx.font = `500 ${Math.round(clamp(R * 0.09, 11, 15))}px ${FONT_NUM}`; ctx.fillStyle = 'rgba(244,247,252,0.96)'
       ctx.fillText(val, cx, y - R * 0.04)
-      ctx.font = `700 ${Math.round(clamp(R * 0.06, 9, 11))}px ${FONT_UI}`; ctx.fillStyle = 'rgba(232,236,245,0.72)'
+      ctx.font = `600 ${Math.round(clamp(R * 0.06, 9, 11))}px ${FONT_UI}`; ctx.fillStyle = 'rgba(237,234,226,0.72)'
       ctx.fillText(trades.toUpperCase(), cx, y + R * 0.065)
     } else {
       ctx.font = `500 ${Math.round(clamp(R * 0.075, 10, 13))}px ${FONT_NUM}`; ctx.fillStyle = 'rgba(244,247,252,0.95)'
@@ -339,12 +339,12 @@ function drawBubble(ctx, sc, b) {
   if (r < 10) return
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
   const twoLines = r >= 17 && !b.fast
-  ctx.font = `700 ${Math.round(clamp(r * (twoLines ? 0.4 : 0.46), 8, 15))}px ${FONT_UI}`
+  ctx.font = `600 ${Math.round(clamp(r * (twoLines ? 0.4 : 0.46), 8, 15))}px ${FONT_UI}`
   ctx.fillStyle = `rgba(244,247,252,${0.97 * a})`
   ctx.fillText(b.side ? `${b.sym} ${b.side > 0 ? '↑' : '↓'}` : b.sym, x, twoLines ? y - r * 0.17 : y + 0.5, r * 1.75) // lato (long ↑, short ↓) solo nella Simulazione
   if (twoLines) {
     ctx.font = `500 ${Math.round(clamp(r * 0.32, 8, 12))}px ${FONT_NUM}`
-    ctx.fillStyle = `rgba(232,236,245,${0.86 * a})`
+    ctx.fillStyle = `rgba(237,234,226,${0.86 * a})`
     ctx.fillText(b.txt, x, y + r * 0.3, r * 1.75)
   }
 }
@@ -353,14 +353,14 @@ function drawHeader(ctx, sc) {
   const { cx, cy, R } = sc.geo
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
   if ('letterSpacing' in ctx) ctx.letterSpacing = '1.5px'
-  ctx.font = `700 ${Math.round(clamp(R * 0.062, 9, 11))}px ${FONT_UI}`; ctx.fillStyle = '#6B7590'
+  ctx.font = `600 ${Math.round(clamp(R * 0.062, 9, 11))}px ${FONT_UI}`; ctx.fillStyle = '#8A8F9C'
   ctx.fillText(sc.label.toUpperCase(), cx, cy - R * 0.64)
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'
-  const col = sc.headline || sc.totalT === 0 ? [232, 236, 245] : light(sgn(sc.totalT) > 0 ? COL.long : COL.short, 0.08)
-  ctx.font = `500 ${Math.round(R * 0.2)}px ${FONT_NUM}`; ctx.fillStyle = rgba(col, 1)
+  const col = sc.headline || sc.totalT === 0 ? [237, 234, 226] : light(sgn(sc.totalT) > 0 ? COL.long : COL.short, 0.08)
+  ctx.font = `400 ${Math.round(R * 0.24)}px ${FONT_DISPLAY}`; ctx.fillStyle = rgba(col, 1)
   ctx.fillText(sc.headline || money(sc.total), cx, cy - R * 0.46, R * 1.5) // headline: conteggio o % mentre si caricano i dati
   if (sc.sub) {
-    ctx.font = `400 ${Math.round(clamp(R * 0.07, 10, 12))}px ${FONT_NUM}`; ctx.fillStyle = '#9AA6C2'
+    ctx.font = `400 ${Math.round(clamp(R * 0.07, 10, 12))}px ${FONT_NUM}`; ctx.fillStyle = '#B4B6BE'
     ctx.fillText(sc.sub, cx, cy - R * 0.3, R * 1.4)
   }
 }

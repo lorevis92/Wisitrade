@@ -66,6 +66,16 @@ await test('contro il suggerimento: seconda conferma, non un blocco', async () =
   assert.equal((await openTrade({ ...base, sigId: id, ack: ['contro'] })).trade.side, 1)
   const p = await preview({ symbol: 'BTCUSDT', side: -1, leverage: 10, sigId: id }); assert.equal(p.stop, 101); assert.equal(p.target, 97); assert.equal(p.warnings.length, 0)
 })
+await test('segnale finito (prezzo, candele, esito salvato o scaduto): non si propone più, stop e target sul prezzo attuale', async () => {
+  const mk = x => { const id = `${Date.now()}:BTCUSDT:sweep`; return { id, symbol: 'BTCUSDT', kind: 'sweep', side: 1, grade: 'A', advice: 'long', reason: 'x', entry: 100, stop: 99, targets: [{ p: 104, why: 'y' }], rr: 2, t: Date.now() - 600000, at: Date.now() - 300000, ...x } }
+  const see = async (x, side, bars) => { const sg = mk(x); await setup({}, { metas: { [`liq:sig:${sg.id}`]: sg } }); if (bars) { const c = D.context; D.context = async () => ({ ...(await c()), bars }) } return preview({ symbol: 'BTCUSDT', side, leverage: 10, sigId: sg.id }) }
+  const alive = await see({}, 1); assert.equal(alive.sigEnd, null); assert.equal(alive.stop, 99); assert.equal(alive.sig.kind, 'sweep')
+  for (const [name, end, x, bars] of [['target già passato', 'target', { targets: [{ p: 99.9, why: 'y' }] }], ['stop già passato', 'stop', { stop: 100.5, targets: [{ p: 104, why: 'y' }] }], ['esito salvato', 'target', { outcome: 'target' }],
+    ['candela che ha toccato lo stop', 'stop', {}, [{ t: Date.now() - 300000, o: 100, h: 100.5, l: 98.5, c: 100 }]], ['scaduto', 'scaduto', { t: Date.now() - 49 * 3600000, at: Date.now() - 49 * 3600000 }]]) for (const side of [1, -1]) {
+    const p = await see(x, side, bars); assert.equal(p.sigEnd, end, name); assert.equal(p.sigId, null, name); assert.equal(p.sig, null, name); assert.ok(!p.warnings.some(w => w.code === 'contro'), name)
+    assert.ok(side * (p.price - p.stop) > 0 && side * (p.target - p.price) > 0 && !p.blocks.length, name); assert.notEqual(p.stopWhy, 'dal segnale', name)
+  }
+})
 await test('prezzo mosso tra anteprima e conferma: numeri nuovi e altra conferma', async () => {
   await setup(); const r = await openTrade({ ...base, seenPrice: 99.5 }); assert.ok(r.needConfirm); assert.ok(r.preview.warnings.some(w => w.code === 'prezzo'))
 })

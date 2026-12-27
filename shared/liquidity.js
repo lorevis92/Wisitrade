@@ -461,6 +461,18 @@ export function followOutcome(sg, bars, tf) {
   }
   return sg
 }
+// Situazione di un segnale adesso, senza modificarlo: oltre alle candele chiuse conta quella in corso e il prezzo attuale.
+// outcome valorizzato = finito (stop, target o scaduto): va nei passati e non si suggerisce più.
+export function settleSignal(g, { bars = [], live = null, price = null, tf = g.tf || '5m', now = Date.now() } = {}) {
+  if (g.outcome || !g.targets?.length) return g
+  const sg = followOutcome({ ...g }, live ? [...bars, live] : bars, tf)
+  if (live && sg.checkedT === live.t) { sg.checkedT = bars.length ? Math.max(g.checkedT || g.t, bars.at(-1).t) : g.checkedT } // la candela in corso si rilegge da chiusa
+  if (sg.outcome || !(price > 0)) return sg
+  if (sg.side * (price - sg.stop) <= 0) return Object.assign(sg, { outcome: 'stop', R: -1, endT: now })
+  if (sg.side * (sg.targets[0].p - price) <= 0) return Object.assign(sg, { outcome: 'target', R: sg.rr, endT: now })
+  if (now - sg.t >= OUTCOME_MAX) return followOutcome(sg, [{ t: Math.max(now - TF_MS[tf], (sg.checkedT || sg.t) + 1), h: price, l: price, c: price }], tf)
+  return sg
+}
 
 // Regole dei titoli sorvegliati (comportamenti, voto minimo, avvisi facoltativi, disegni a mano)
 export const WATCH_DEFAULTS = { tf: '5m', alerts: true, kinds: KIND_LIST, minGrade: 'C', onlyGood: false, range: true, sweep: false, cancel: false, manual: [] }

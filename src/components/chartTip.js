@@ -1,27 +1,22 @@
-// Tooltip delle candele da 1 minuto nei grafici dei trade (Simulazione e Reale): al passaggio del mouse (o al tocco)
-// mostra l'ora di New York della candela, con i secondi (da hh:mm:00 a hh:mm:59), e i prezzi della candela.
+// Ora di New York e prezzi della candela da 1 minuto sotto il mouse (o il dito) nei grafici delle giornate, con i secondi
+// (da hh:mm:00 a hh:mm:59). a = stato del grafico (ChartFrame.jsx): legge sempre le candele attuali.
 import { fmtPrice } from '../lib/api.js'
 
 const nyTime = t => new Date(t).toLocaleTimeString('it-CH', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
-// chart = grafico lightweight-charts, box = elemento che lo contiene, bars = candele { t, o, h, l, c, v }, times = tempi del grafico per candela
-export function attachTip(chart, box, bars, times) {
-  const byTime = new Map(times.map((x, i) => [x, bars[i]]))
+export function attachTip(chart, box, a) {
   const tip = document.createElement('div')
   tip.className = 'chart-tip'
-  tip.style.display = 'none'
+  tip.hidden = true
   box.appendChild(tip)
-  const onMove = param => {
-    const b = param.time !== undefined ? byTime.get(param.time) : null
-    if (!b || !param.point || param.point.x < 0 || param.point.y < 0) { tip.style.display = 'none'; return }
+  const onMove = p => {
+    const b = a.tipOn && p.logical !== undefined && p.point ? a.bars?.[Math.round(p.logical)] : null
+    if (!b || p.point.x < 0 || p.point.y < 0) { tip.hidden = true; return }
     tip.innerHTML = `<b>${nyTime(b.t)} – ${nyTime(b.t + 59000)}</b> New York<br>`
       + `apertura ${fmtPrice(b.o)} · massimo ${fmtPrice(b.h)}<br>minimo ${fmtPrice(b.l)} · chiusura ${fmtPrice(b.c)}${b.v !== undefined ? `<br>volume ${+b.v.toFixed(2)}` : ''}`
-    tip.style.display = 'block'
-    const w = tip.offsetWidth, h = tip.offsetHeight, W = box.clientWidth
-    let x = param.point.x + 14, y = param.point.y + 14
-    if (x + w > W - 4) x = Math.max(4, param.point.x - w - 14)
-    if (y + h > box.clientHeight - 4) y = Math.max(4, param.point.y - h - 14)
-    tip.style.left = `${x}px`; tip.style.top = `${y}px`
+    tip.hidden = false
+    // dal lato opposto a quello guardato: non copre le candele sotto il mirino
+    tip.classList.toggle('right', p.point.x < box.clientWidth / 2)
   }
   chart.subscribeCrosshairMove(onMove)
   return () => { chart.unsubscribeCrosshairMove(onMove); tip.remove() }

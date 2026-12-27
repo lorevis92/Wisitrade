@@ -14,11 +14,11 @@ const dayName = d => {
 function tone(pct, n, maxAbs) {
   if (!n || !pct) return { className: 'cal-cell zero' }
   const k = Math.min(1, Math.abs(pct) / (maxAbs || 1))
-  const [rgb, base] = pct > 0 ? ['0, 229, 199', '#0A1A1C'] : ['255, 92, 122', '#140A10']
+  const [rgb, base] = pct > 0 ? ['25, 230, 208', '#0E1016'] : ['255, 79, 123', '#0E1016']
   const a = (0.04 + 0.22 * k).toFixed(3)
   return {
     className: `cal-cell ${pct > 0 ? 'pos' : 'neg'}`,
-    style: { background: `linear-gradient(rgba(${rgb}, ${a}), rgba(${rgb}, ${a})), ${base}`, borderColor: `rgba(${rgb}, ${(0.25 + 0.55 * k).toFixed(3)})` },
+    style: { background: `linear-gradient(rgba(${rgb}, ${a}), rgba(${rgb}, ${a})), ${base}` },
   }
 }
 
