@@ -1,14 +1,16 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, lazy, Suspense, useContext, useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import { Navbar, Footer } from './components/Layout.jsx'
 import Settings from './pages/Settings.jsx'
 import Strategy from './pages/Strategy.jsx'
+// Sezione Liquidità, separata da Apertura USA: si scarica solo quando si apre
+const Liquidity = lazy(() => import('./pages/Liquidity.jsx'))
 import { registerSW, currentSubscription } from './lib/push.js'
 
 const Ctx = createContext(null)
 export const useApp = () => useContext(Ctx)
 
-// L'app è la strategia Apertura USA: si apre direttamente sulla sua pagina ("/" e "/strategia", usato dalle notifiche).
+// L'app si apre sulla strategia Apertura USA ("/" e "/strategia", usato dalle notifiche). /liquidita è la sezione Liquidità.
 export default function App() {
   const [pushOn, setPushOn] = useState(false)
 
@@ -23,6 +25,7 @@ export default function App() {
         <main className="wrap" style={{ paddingTop: 14 }}>
           <Routes>
             <Route path="/impostazioni" element={<Settings />} />
+            <Route path="/liquidita" element={<Suspense fallback={<div className="card empty">Apro la sezione…</div>}><Liquidity /></Suspense>} />
             <Route path="*" element={<Strategy />} />
           </Routes>
         </main>

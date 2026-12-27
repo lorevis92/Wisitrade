@@ -12,14 +12,16 @@ self.addEventListener('push', event => {
       badge: '/icons/badge-96.png',
       tag: data.tag,
       renotify: !!data.tag,
-      data: { url: data.url || '/' },
+      ...(Array.isArray(data.actions) ? { actions: data.actions } : {}),
+      data: { url: data.url || '/', guide: data.guide || null },
     })
   )
 })
 
 self.addEventListener('notificationclick', event => {
   event.notification.close()
-  const url = event.notification.data?.url || '/'
+  const d = event.notification.data || {}
+  const url = (event.action === 'guide' && d.guide) || d.url || '/' // «Cos'è?» apre la scheda della Guida
   event.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     for (const c of all) {

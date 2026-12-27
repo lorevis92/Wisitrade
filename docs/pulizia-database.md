@@ -23,6 +23,7 @@ A fine novembre 2026 l'app è diventata solo la strategia Apertura USA. Alcune t
 
 **Da tenere.** Queste chiavi servono ancora alla strategia, anche se hanno nomi simili:
 
+- `liq:*`: sezione Liquidità (docs/liquidita.md);
 - `pairs`: le coppie di Bitunix;
 - `spread:*`: spread all'apertura;
 - `sig:*`: registrazione dei segnali;

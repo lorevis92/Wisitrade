@@ -1,0 +1,61 @@
+# Sezione Liquidità
+
+Sorveglia i titoli scelti su **Bitunix**, avvisa quando la mossa è stata fatta e suggerisce. Decide e apre solo Lorenzo. È separata da Apertura USA. Metodo dal manuale «Dalla parte della liquidità» (il PDF non è nel repository, che è pubblico). Nessun backtest e nessuna prova sullo storico: le soglie segnate con ◆ sono scelte di chi ha scritto il codice, non del manuale, e non sono state verificate sui risultati.
+
+File: `shared/liquidity.js` (motore), `server/liquidity.js` (giro ogni minuto, notifiche, dati della pagina), `server/liquidity-orders.js` (ordini), `src/pages/Liquidity.jsx`, `src/components/LiqChart.jsx`, `LiqTrade.jsx`, `LiqGuide.jsx`.
+
+## Cosa sorveglia
+- Solo candele chiuse. Entrata a 5 minuti (15 a scelta per titolo), contesto a 1 e 4 ore.
+- Il motore avanza una candela alla volta e salva lo stato: quello che ha deciso non cambia dopo. Al primo giro ricostruisce la situazione dalle candele passate; quei segnali sono grigi sul grafico, non vanno in notifiche né storico.
+- **Range**: da 24 a 120 candele ◆, almeno 2 tocchi per bordo, candele non più lunghe di prima, nessuna coppia di chiusure fuori, niente pendenza, altezza tra 2,5 e 12 volte la volatilità (ATR 14) ◆. I bordi sono fasce tra chiusure e code. Finisce con un breakout accettato o dopo troppe chiusure fuori senza direzione.
+- **Stretto rispetto ai costi**: altezza sotto 4 volte i costi di andata e ritorno ◆ (0,06% di commissione + 0,01% di slittamento per lato = 0,14%).
+- **Livelli**: massimi/minimi uguali, swing visibili, swing e code lunghe a 1 e 4 ore, massimo/minimo di ieri e dell'ultima sessione (Asia 0–8, Londra 8–13, New York 13–21 UTC ◆), numeri tondi, bordi dei range. Un livello già superato non conta più. Quelli quasi allo stesso prezzo si uniscono.
+- **Disegni tuoi**: range e livelli, seguiti con le stesse regole. Un range tuo sostituisce quello automatico che gli si sovrappone.
+
+## Comportamenti (long e short)
+| Comportamento | Regola | Mossa |
+|---|---|---|
+| Sweep con rifiuto | la coda buca, la candela chiude dentro, quella dopo chiude nella direzione del rientro senza un nuovo estremo | falsa |
+| Falso breakout | una o due chiusure fuori dal range, rientro, candela di conferma | falsa |
+| Breakout accettato | chiusura oltre il livello e candela dopo ancora fuori nella stessa direzione | vera |
+| Retest che tiene | dopo la rottura il prezzo si allontana, torna sul livello, non richiude dentro, riparte | vera |
+| Sweep bilaterale | presi tutti e due i bordi del range, poi un breakout accettato | vera |
+
+Nessun avviso per centro del range, zona grigia, code isolate, oscillatori o order block da soli. Un segnale al massimo per candela; stesso comportamento sullo stesso livello non si ripete per 12 candele ◆.
+
+**Voto** ◆ (somma dei punti, mostrata in «Perché voto…»): livello del timeframe superiore +2 (evidente +1), trend a 1 e 4 ore +1/−1, coda e chiusura forti +1, conferma forte +1, volume +1 (nel falso breakout +1 se l'uscita ne aveva poco, −1 se tanto), R:R netto da −1 a +2, bilaterale +1. A da 5 punti, B da 3, C sotto.
+
+**Suggerimento**: «valuta long/short» con voto A o B e R:R netto almeno al minimo; «aspetta il retest» se il breakout è già lontano o l'R:R è basso; altrimenti «meglio stare fuori».
+
+## Stop e target
+- Stop oltre l'estremo dello sweep, o oltre il bordo rotto per breakout e retest, più 0,15 volte la volatilità ◆. Mai a distanza fissa.
+- Target sulla liquidità opposta, poi sulla struttura a 1 o 4 ore, 0,1 volte la volatilità prima del livello ◆. Senza livelli davanti: 2 volte il rischio, segnato come stima.
+- R:R netto = (guadagno − costi) / (perdita + costi). 1R è la perdita allo stop costi compresi.
+- Storico: ogni segnale si segue fino a stop o target; se cadono nella stessa candela conta lo stop; dopo 48 ore si chiude al prezzo del momento.
+
+## Notifiche
+- Per titolo: comportamenti, voto minimo, solo convenienti. Accesi di base: range riconosciuto e mossa fatta. Spenti: sweep in corso, setup annullato.
+- Una volta sola: ogni segnale ha una riga con chiave unica e si avvisa solo se l'inserimento riesce. Niente avvisi più vecchi di 6 minuti dopo un'interruzione.
+- I dispositivi si iscrivono dalla sezione. Il tocco apre il grafico su quel punto; «Cos'è?» apre la Guida (dove il sistema non mostra i pulsanti nelle notifiche, come iPhone, il link è nel segnale).
+
+## Giro ogni minuto e precedenza di Apertura USA
+Parte dalla stessa chiamata `/api/cron/tick`, in background e con il suo blocco (`liq:lock`). Tra le 7:50 e le 16:35 di New York comincia solo quando il controllo della strategia ha finito. Tra le 9:25 e le 10:05 fa al massimo una richiesta di candele al secondo (altrimenti quattro). Massimo 40 titoli.
+
+## Ordini veri
+Solo dalla pagina, con il codice di controllo, `LIVE_TRADING=on` e le chiavi Bitunix.
+
+Sempre attivo, non si spegne:
+- margine isolato impostato e riletto prima dell'ordine;
+- stop e target dentro l'ordine e riletti dopo. Se lo stop manca si prova una volta a metterlo; se non risulta attivo o non è leggibile, la posizione si chiude subito con avviso. Poi si ricontrolla ogni minuto (se la lettura fallisce non si aggiunge niente; avviso dopo 3 minuti);
+- stop mai oltre la liquidazione; dopo l'entrata solo più vicino;
+- una posizione per titolo, niente apertura se sul titolo c'è già una posizione o un ordine, prenotazione contro il doppio tocco (`liq:claim:`);
+- dalle 9:25 alle 10:00 di New York i titoli di Apertura USA sono riservati a lei, se il suo Reale Bitunix è attivo.
+
+Avvisi con seconda conferma, poi si procede: rischio oltre lo 0,4%, perdita del giorno 2% (giorno italiano), pausa di 20 minuti dopo due stop di fila, R:R netto sotto 1,5, lato contro il suggerimento, prezzo mosso di oltre un quarto della distanza dello stop, uso dei fondi dedicati ad Apertura USA. L'opzione «Blocca» trasforma in blocco solo la perdita del giorno.
+
+Separazione: clientId `wl…`, registro in `liq:tr:*`, positionId aperti in `liq:pos`. Apertura USA non li tocca (non sono suoi) e non li conta nel limite di posizioni (`strategySymbols` in `server/strategy.js`). Il saldo del conto Bitunix resta comune.
+
+## Dati (tutti in `wt_meta`, nessuna tabella nuova)
+`liq:watch`, `liq:state:<titolo>`, `liq:sig:<ora>:<titolo>:<tipo>`, `liq:devices`, `liq:settings`, `liq:tr:<ora>`, `liq:pos`, `liq:noapi`, `liq:claim:<titolo>`, `liq:lock`, `liq:last`. Non vanno cancellati.
+
+Prove (exchange finto, nessun ordine vero): `node tests/liquidity-engine.test.mjs`, `node tests/liquidity-orders.test.mjs`.

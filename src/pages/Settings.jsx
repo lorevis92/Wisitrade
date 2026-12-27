@@ -56,7 +56,7 @@ export default function Settings() {
         {msg && <div className="note" style={{ marginTop: 8 }}>{msg}</div>}
       </div>
 
-      <div className="note" style={{ margin: '0 2px 12px' }}>Le notifiche arrivano solo per le operazioni della strategia (aperture, chiusure e avvisi del Reale). Le preferenze restano salvate solo in questo browser.</div>
+      <div className="note" style={{ margin: '0 2px 12px' }}>Qui scegli le notifiche della strategia (aperture, chiusure e avvisi del Reale). Gli avvisi della sezione Liquidità si scelgono lì, titolo per titolo. Le preferenze restano salvate solo in questo browser.</div>
 
       {hasCode && (
         <>

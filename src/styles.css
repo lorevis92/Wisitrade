@@ -208,3 +208,57 @@ details > summary::-webkit-details-marker { display: none; }
 /* da cellulare: logo più piccolo e Impostazioni solo come icona, niente scorrimento orizzontale */
 @media (max-width: 520px) { .logo { font-size: 15px; } .logo img { height: 20px; } .nav-label { display: none; } .nav-gear { display: inline; } .nav-link { padding: 0 11px; } }
 @media (max-width: 340px) { .logo { font-size: 13px; letter-spacing: .03em; } .logo img { height: 17px; } .nav-link { padding: 0 8px; font-size: 11px; letter-spacing: .02em; } }
+
+/* Sezione Liquidità */
+.liq h2 { font-size: 16px; margin: 0 0 2px; }
+.liq h2.section-title { margin: 22px 0 6px; }
+.liq-watch, .liq-list { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); overflow: hidden; }
+.liq-row { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 13px 14px; text-align: left; color: var(--text); background: transparent; border: 0; border-top: 1px solid var(--border-soft); font-size: 15px; }
+.liq-row:first-child { border-top: 0; }
+.liq-row:hover, .liq-list button.row:hover { background: var(--surface-alt); }
+.liq button:focus-visible, .liq a:focus-visible, .liq input:focus-visible, .liq summary:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+/* i due bordi e il prezzo: fuori dalle tacche = fuori dal range */
+.liq-gauge { position: relative; height: 14px; margin: 3px 0 0; background: linear-gradient(var(--border), var(--border)) center / 100% 2px no-repeat; }
+.liq-gauge::before, .liq-gauge::after { content: ''; position: absolute; top: 1px; bottom: 1px; width: 2px; background: var(--warn); }
+.liq-gauge::before { left: 10%; } .liq-gauge::after { left: 90%; }
+.liq-gauge.range { background: linear-gradient(rgba(154, 166, 194, .22), rgba(154, 166, 194, .22)) center / 80% 8px no-repeat; }
+.liq-gauge i { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 3px var(--surface); z-index: 1; }
+.liq-now, .liq-w { color: var(--warn); }
+.liq-w { margin-top: 6px; }
+.liq-head { margin-bottom: 10px; font-size: 17px; }
+.liq-tools { margin: 8px 0; }
+.liq .chip { min-height: 30px; }
+.liq .chip.mine { color: #B3A8FF; border-color: #3A3466; }
+.chart-box.picking { outline: 1px dashed var(--warn); outline-offset: 2px; cursor: crosshair; }
+.liq-link { background: none; border: 0; padding: 4px 0; font: inherit; color: var(--text-sec); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; white-space: nowrap; }
+.liq-list > * { padding: 9px 14px; border-top: 1px solid var(--border-soft); }
+.liq-list > *:first-child { border-top: 0; }
+.liq-list .preset-main { font-size: 14px; }
+.liq-list > button.row { display: flex; width: 100%; }
+.liq-sig { margin-top: 10px; }
+.liq-advice { margin: 8px 0; padding: 10px 12px; border-radius: 4px; background: var(--surface-alt); font-size: 15px; line-height: 1.5; }
+/* il colore del lato solo quando il suggerimento è quel lato */
+.liq-sig.long .liq-advice b { color: var(--long); } .liq-sig.short .liq-advice b { color: var(--short); }
+.liq .liq-advice.wait b { color: var(--warn); }
+.liq-trade { margin-top: 12px; }
+.liq-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+.liq-sides button { min-height: 52px; border-radius: 4px; background: transparent; font-size: 15px; font-weight: 800; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.liq-sides small { font-size: 11px; font-weight: 500; }
+.liq-sides .long { color: var(--long); border: 1px solid var(--long-border); } .liq-sides .short { color: var(--short); border: 1px solid var(--short-border); }
+.liq-sides .long.on, .btn.liq-long { background: var(--long); color: #04110F; } .liq-sides .short.on, .btn.liq-short { background: var(--short); color: #1A0509; }
+.liq .btn:disabled { opacity: .45; cursor: default; }
+.liq .btn { min-height: 44px; } .liq .btn.small { min-height: 34px; }
+.liq-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 10px 0; align-items: start; }
+.liq-fields .field input { font-size: 16px; }
+.liq-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; margin: 10px 0; }
+.liq-nums > div { border-top: 1px solid var(--border-soft); padding: 7px 0; }
+.liq-nums dt { font-size: 12px; color: var(--text-muted); } .liq-nums dd { margin: 0; font-family: var(--font-num); font-size: 15px; } .liq-nums small { color: var(--text-muted); font-size: 11px; }
+.liq-short { width: 130px; flex-shrink: 0; } .liq-short input { width: 100%; height: auto; font-size: 16px; }
+.liq-draw { width: 100%; max-width: 460px; height: auto; display: block; margin: 8px 0; background: var(--surface-deep); border-radius: 4px; font-family: var(--font-ui); }
+.liq-guide .chips { margin-bottom: 12px; }
+.liq-guide dl { margin: 8px 0 0; } .liq-guide dl > div { border-top: 1px solid var(--border-soft); padding: 9px 0; }
+.liq-guide dt { font-size: 13px; font-weight: 700; color: var(--text); } .liq-guide dt.down { color: var(--short); } .liq-guide dd { margin: 2px 0 0; font-size: 15px; line-height: 1.55; color: var(--text-sec); }
+.liq-anchor { scroll-margin-top: 76px; }
+/* tre voci di menu: sul telefono logo e voci più stretti */
+@media (max-width: 520px) { .nav-top { gap: 8px; } .nav-links { gap: 4px; flex-shrink: 0; } .nav-link { font-size: 10.5px; letter-spacing: 0; padding: 0 8px; } .logo { font-size: 12px; letter-spacing: .02em; } .logo img { height: 14px; } }
+@media (max-width: 370px) { .logo b { display: none; } }

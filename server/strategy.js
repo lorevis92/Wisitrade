@@ -410,13 +410,15 @@ export async function releaseClaim(mode, day, sym) {
 // più posizioni aperte sull'exchange sui titoli prenotati oggi da questo conto (anche appena eseguite e non ancora salvate).
 // Sui titoli prenotati non ci sono posizioni manuali: la strategia non apre dove ne trova una.
 export async function strategySymbols(mode, day, a) {
-  const [rows, claims, open] = await Promise.all([
+  const [rows, claims, open, liq] = await Promise.all([
     q(db().from('wt_positions').select('symbol').eq('mode', mode).eq('day', day)),
     q(db().from('wt_meta').select('key').like('key', `claim:${mode}:${day}:%`)),
     a.api.openPositions(),
+    getMeta('liq:pos').catch(() => null), // positionId delle posizioni aperte dalla sezione Liquidità: qui non contano mai
   ])
   const out = new Set(rows.map(r => r.symbol))
-  const perps = new Set(open.map(p => p.symbol))
+  const notOurs = new Set((Array.isArray(liq) ? liq : []).map(String))
+  const perps = new Set(open.filter(p => !notOurs.has(String(p.positionId))).map(p => p.symbol))
   for (const { key } of claims) { const sym = key.slice(`claim:${mode}:${day}:`.length); if (perps.has(a.perpOf(sym))) out.add(sym) }
   return out
 }

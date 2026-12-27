@@ -23,6 +23,8 @@ import { adapter, adapterOf } from '../server/exchanges/index.js'
 import { EX_LIST, DEFAULT_EX, ACCOUNT_KEYS, isEx, liveKey, kindOf, exOf, isAccount, acctName, exName, exSuffix, prepDay } from '../shared/venues.js'
 import { skipKey, brakeKey } from '../server/strategy.js'
 import { cmpKey } from '../server/compare.js'
+import { runLiquidity, strategyHours, liqView, liqChart, signalHistory, setWatch, setDevice, saveLiqSettings } from '../server/liquidity.js'
+import { preview, openTrade, closeTrade, moveTrade } from '../server/liquidity-orders.js'
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status } }
 const safeEq = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b))
@@ -304,7 +306,14 @@ async function route(req, url) {
   if (path === '/health') return { ok: true, at: Date.now() }
 
   // ---- Controllo ogni minuto e controllo veloce (cron-job.org) ----
-  if (path === '/cron/tick') { requireCron(req, url); return tick() }
+  // Sezione Liquidità: stessa chiamata ma giro separato, in background e con il suo blocco. Apertura USA ha la precedenza:
+  // negli orari di borsa Liquidità comincia solo quando il controllo della strategia ha finito.
+  if (path === '/cron/tick') {
+    requireCron(req, url)
+    const job = tick(), liq = () => runLiquidity().catch(e => console.error('liquidità', e.message))
+    waitUntil(strategyHours() ? job.then(liq, liq) : liq())
+    return job
+  }
   // Controllo veloce dell'apertura (cron-job.org 9:29 e 9:41 New York): risponde subito e continua a lavorare
   // in background fino a ~12 minuti (waitUntil, entro il limite di 800 s delle funzioni Vercel Pro)
   if (path === '/cron/fast') {
@@ -547,6 +556,25 @@ async function route(req, url) {
     await q(db().from('wt_presets').update({ is_default: false }).eq('is_default', true))
     if (body.id) await q(db().from('wt_presets').update({ is_default: true }).eq('id', Number(body.id)))
     return { ok: true }
+  }
+
+  // ---- Sezione Liquidità (solo con il codice di controllo; docs/liquidita.md) ----
+  if (path.startsWith('/liq/')) {
+    requireAdmin(req)
+    const sym = String(body.symbol || url.searchParams.get('symbol') || '').toUpperCase()
+    if (m === 'GET') {
+      if (path === '/liq/view') return liqView()
+      if (path === '/liq/chart') return liqChart(sym, url.searchParams.get('tf'), url.searchParams.get('sig'))
+      if (path === '/liq/signals') return { signals: await signalHistory() }
+    } else if (m === 'POST') {
+      if (path === '/liq/watch') return setWatch(sym, body.watch === null ? null : body.watch || {})
+      if (path === '/liq/device') return setDevice(body.endpoint, body.on === true)
+      if (path === '/liq/settings') return { settings: await saveLiqSettings(body.settings || {}) }
+      if (path === '/liq/preview') return preview(body)
+      if (path === '/liq/open') return openTrade(body)
+      if (path === '/liq/close') return { trade: await closeTrade(body.id) }
+      if (path === '/liq/move') return { trade: await moveTrade(body.id, body) }
+    }
   }
 
   // ---- Comandi admin per test ----

@@ -4,3 +4,6 @@ dist/
 .env
 .env.local
 *.log
+
+# manuali personali: restano solo sul computer (repository pubblico)
+docs/*.pdf

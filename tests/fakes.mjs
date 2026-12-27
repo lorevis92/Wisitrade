@@ -13,7 +13,7 @@ export function fakeDb(seed = {}) {
   const builder = t => {
     const st = { op: 'select', filters: [], order: null, limit: null, range: null, single: null, rows: null, patch: null, returning: false, head: false, count: null }
     const b = {
-      select(cols, opts) { if (st.op === 'select') st.op = 'select'; else st.returning = true; if (opts?.head) st.head = true; if (opts?.count) st.count = opts.count; return b },
+      select(cols, opts) { if (st.op === 'select') st.op = 'select'; else st.returning = true; if (typeof cols === 'string' && cols.includes('->')) st.json = cols.split(',').map(c => c.trim().match(/^(?:(\w+):)?(\w+)(?:->(\w+))?$/)); if (opts?.head) st.head = true; if (opts?.count) st.count = opts.count; return b },
       insert(rows) { st.op = 'insert'; st.rows = Array.isArray(rows) ? rows : [rows]; return b },
       upsert(rows) { st.op = 'upsert'; st.rows = Array.isArray(rows) ? rows : [rows]; return b },
       update(patch) { st.op = 'update'; st.patch = patch; return b },
@@ -59,6 +59,7 @@ export function fakeDb(seed = {}) {
       if (st.head) return { data: null, count: rows.length, error: null }
       if (st.single === 'maybe') return { data: rows[0] ?? null, error: null }
       if (st.single === 'one') return rows.length ? { data: rows[0], error: null } : { data: null, error: { message: 'no rows' } }
+      if (st.json) rows = rows.map(r => Object.fromEntries(st.json.map(([, as, col, k]) => [as || k || col, k ? r[col]?.[k] ?? null : r[col]]))) // alias:colonna->campo
       return { data: rows, error: null }
     }
     return b
@@ -99,7 +100,7 @@ export function fakeBitunix({ prices = {}, settings = {}, available = 1000, noAp
         else {
           const pid = String(++idSeq)
           ex.positions.push({ positionId: pid, symbol: sym, side, qty, entry: ex.prices[sym] * (1 + side * 0.0005), marginMode: s.marginMode, leverage: s.leverage, ctime: ex.clock() + 150 })
-          if (body.slPrice && attachSl[sym] !== false) ex.tpsl.push({ id: String(++idSeq), positionId: pid, symbol: sym, slPrice: +body.slPrice, qty: qty, via: 'ordine' })
+          if (body.slPrice && attachSl[sym] !== false) ex.tpsl.push({ id: String(++idSeq), positionId: pid, symbol: sym, slPrice: +body.slPrice, ...(body.tpPrice ? { tpPrice: +body.tpPrice } : {}), qty: qty, via: 'ordine' })
         }
         return ok({ orderId: String(++idSeq), clientId: body.clientId })
       }
@@ -111,10 +112,10 @@ export function fakeBitunix({ prices = {}, settings = {}, available = 1000, noAp
     if (path.includes('/tpsl/') && !path.endsWith('/get_pending_orders') && noTpsl.includes(sym0)) return err(10001, API_MSG)
     if (path.endsWith('/tpsl/get_pending_orders')) {
       if (tpslReadFails.includes(q.symbol)) return err(10001, API_MSG)
-      return ok(ex.tpsl.filter(t => ex.positions.some(p => p.positionId === String(t.positionId)) && (!q.positionId || String(t.positionId) === q.positionId)).map(t => ({ id: t.id, positionId: t.positionId, symbol: t.symbol, slPrice: String(t.slPrice), slQty: String(t.qty) })))
+      return ok(ex.tpsl.filter(t => ex.positions.some(p => p.positionId === String(t.positionId)) && (!q.positionId || String(t.positionId) === q.positionId)).map(t => ({ id: t.id, positionId: t.positionId, symbol: t.symbol, slPrice: String(t.slPrice), slQty: String(t.qty), ...(t.tpPrice ? { tpPrice: String(t.tpPrice), tpQty: String(t.qty) } : {}) })))
     }
-    if (path.endsWith('/tpsl/modify_order')) { const t = ex.tpsl.find(x => x.id === body.orderId); if (!t) return err(20001, 'order not exist'); t.slPrice = +body.slPrice; t.qty = +body.slQty; return ok({ orderId: t.id }) }
-    if (path.endsWith('/tpsl/place_order')) { const id = String(++idSeq); ex.tpsl.push({ id, positionId: body.positionId, symbol: body.symbol, slPrice: +body.slPrice, qty: +body.slQty, via: 'tpsl' }); return ok({ orderId: id }) }
+    if (path.endsWith('/tpsl/modify_order')) { const t = ex.tpsl.find(x => x.id === body.orderId); if (!t) return err(20001, 'order not exist'); t.slPrice = +body.slPrice; t.qty = +body.slQty; if (body.tpPrice) t.tpPrice = +body.tpPrice; return ok({ orderId: t.id }) }
+    if (path.endsWith('/tpsl/place_order')) { const id = String(++idSeq); ex.tpsl.push({ id, positionId: body.positionId, symbol: body.symbol, slPrice: +body.slPrice, ...(body.tpPrice ? { tpPrice: +body.tpPrice } : {}), qty: +(body.slQty ?? body.tpQty), via: 'tpsl' }); return ok({ orderId: id }) }
     if (path.endsWith('/trade/flash_close_position')) {
       const p = ex.positions.find(x => x.positionId === String(body.positionId))
       if (p) { const px = ex.prices[p.symbol] * (1 - p.side * 0.0005); ex.history.push({ positionId: p.positionId, symbol: p.symbol, closePrice: String(px), fee: String(-(p.qty * px * 0.0012)), funding: '0', realizedPNL: String(p.side * (px - p.entry) * p.qty) }) }

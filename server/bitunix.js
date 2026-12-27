@@ -164,13 +164,32 @@ export async function leverageMarginMode(symbol) {
 
 // Ordine a mercato in apertura, con lo stop loss dentro l'ordine (slPrice: Bitunix lo lega alla posizione nata dall'ordine).
 // Dopo l'apertura lo stop si verifica sempre con pendingStopLoss (server/live.js).
-export const openMarket = ({ symbol, side, qty, clientId, slPrice }) =>
+// tpPrice (facoltativo) lo usa solo la sezione Liquidità.
+export const openMarket = ({ symbol, side, qty, clientId, slPrice, tpPrice }) =>
   signed('POST', '/api/v1/futures/trade/place_order', {
     body: {
       symbol, qty: String(qty), side: side > 0 ? 'BUY' : 'SELL', tradeSide: 'OPEN', orderType: 'MARKET', reduceOnly: false, ...(clientId ? { clientId } : {}),
       ...(slPrice ? { slPrice: String(slPrice), slStopType: 'LAST_PRICE', slOrderType: 'MARKET' } : {}),
+      ...(tpPrice ? { tpPrice: String(tpPrice), tpStopType: 'LAST_PRICE', tpOrderType: 'MARKET' } : {}),
     },
   })
+
+// ---------- Stop e target insieme (solo sezione Liquidità, server/liquidity-orders.js) ----------
+// Ordini TP/SL attivi di una posizione: ogni ordine può avere lo stop, il target o tutti e due
+export async function pendingTpsl(symbol, positionId) {
+  const d = await signed('GET', '/api/v1/futures/tpsl/get_pending_orders', { query: { symbol, positionId: String(positionId), limit: 100 } })
+  return (Array.isArray(d) ? d : (d?.orderList || [])).filter(o => String(o.positionId) === String(positionId))
+    .map(o => ({ id: String(o.id ?? o.orderId), sl: +o.slPrice > 0 ? +o.slPrice : null, tp: +o.tpPrice > 0 ? +o.tpPrice : null, qty: +o.slQty || +o.tpQty || null }))
+}
+const tpslBody = ({ sl, tp, qty }) => ({
+  ...(sl ? { slPrice: String(sl), slStopType: 'LAST_PRICE', slOrderType: 'MARKET', slQty: String(qty) } : {}),
+  ...(tp ? { tpPrice: String(tp), tpStopType: 'LAST_PRICE', tpOrderType: 'MARKET', tpQty: String(qty) } : {}),
+})
+export const placeTpsl = ({ symbol, positionId, sl, tp, qty }) =>
+  signed('POST', '/api/v1/futures/tpsl/place_order', { body: { symbol, positionId: String(positionId), ...tpslBody({ sl, tp, qty }) } })
+// la documentazione non dice cosa succede al lato non indicato: si mandano sempre tutti quelli che l'ordine ha
+export const modifyTpsl = ({ orderId, sl, tp, qty }) =>
+  signed('POST', '/api/v1/futures/tpsl/modify_order', { body: { orderId: String(orderId), ...tpslBody({ sl, tp, qty }) } })
 
 // Stop loss attivi di una posizione (tpsl/get_pending_orders)
 export async function pendingStopLoss(symbol, positionId) {
