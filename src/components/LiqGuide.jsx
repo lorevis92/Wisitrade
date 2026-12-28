@@ -101,9 +101,9 @@ export default function LiqGuide({ open }) {
     <div className="liq-guide">
       <nav className="chips" aria-label="Schede della guida">
         {CARDS.map(c => <a key={c.k} href={`#g-${c.k}`} className={`chip ${open === c.k ? 'active' : ''}`}>{c.t}</a>)}
-        <a href="#g-live" className="chip">Prezzo</a><a href="#g-uscita" className="chip">Uscita</a><a href="#g-prova" className="chip">Prova</a><a href="#g-auto" className="chip">Automatico</a><a href="#g-check" className="chip">Checklist</a><a href="#g-gloss" className="chip">Glossario</a>
+        <a href="#g-live" className="chip">Prezzo</a><a href="#g-titoli" className="chip">Titoli</a><a href="#g-uscita" className="chip">Uscita</a><a href="#g-prova" className="chip">Prova</a><a href="#g-auto" className="chip">Automatico</a><a href="#g-check" className="chip">Checklist</a><a href="#g-gloss" className="chip">Glossario</a>
       </nav>
-      <div className="card"><p className="body" style={{ marginTop: 0 }}>La sezione segue solo <b>BTC a 5 minuti</b> su Bitunix, con il contesto a 1 e 4 ore.</p><p className="body" style={{ margin: 0 }}>Gli stop di tutti stanno oltre i livelli evidenti. Prima di prendere una direzione, il prezzo spesso va lì. Il metodo è uno solo: <b>aspetti che la mossa sia fatta, poi leggi la chiusura</b>. Rientra: era falsa. Resta fuori: è vera.</p></div>
+      <div className="card"><p className="body" style={{ marginTop: 0 }}>La sezione segue i titoli che scegli su Bitunix, sempre a <b>5 minuti</b>, con il contesto a 1 e 4 ore.</p><p className="body" style={{ margin: 0 }}>Gli stop di tutti stanno oltre i livelli evidenti. Prima di prendere una direzione, il prezzo spesso va lì. Il metodo è uno solo: <b>aspetti che la mossa sia fatta, poi leggi la chiusura</b>. Rientra: era falsa. Resta fuori: è vera.</p></div>
       <div className="liq-cards">{CARDS.map(c => <section key={c.k} id={`g-${c.k}`} className="card liq-anchor"><h2>{c.t}</h2><CardBody c={c} /></section>)}</div>
       <section id="g-live" className="card liq-anchor">
         <h2>Prezzo in tempo reale</h2>
@@ -112,6 +112,15 @@ export default function LiqGuide({ open }) {
           <li><b>m:ss sotto il prezzo.</b> È il tempo alla prossima candela, con l'ora di Bitunix.</li>
           <li><b>I segnali no.</b> Nascono solo da candele chiuse: quello che vedi muoversi non è ancora una conferma.</li>
           <li><b>Se il flusso cade</b> si ricollega da solo e intanto legge il prezzo ogni pochi secondi. Se il prezzo è fermo da troppo, un avviso rosa lo dice: non decidere su quel numero.</li>
+        </ul>
+      </section>
+      <section id="g-titoli" className="card liq-anchor">
+        <h2>Titoli e avvisi</h2>
+        <ul className="list">
+          <li><b>Segui.</b> L'app cerca i segnali solo sui titoli seguiti. Cercane altri con «Cerca titoli», sopra il grafico.</li>
+          <li><b>Il puntino</b> accanto al nome dice che c'è un segnale attivo. Long o Short sotto il nome dice che hai una posizione aperta.</li>
+          <li><b>Notifiche.</b> Di base solo i voti A e B. Più segnali nello stesso minuto arrivano in una notifica sola. Si cambia titolo per titolo in «Avvisi per…».</li>
+          <li><b>Azioni a borsa USA chiusa.</b> Su Bitunix si scambiano lo stesso, ma poco. I segnali si registrano senza notifica, se non la accendi.</li>
         </ul>
       </section>
       <section id="g-uscita" className="card liq-anchor">
@@ -126,10 +135,12 @@ export default function LiqGuide({ open }) {
         <p className="note">Il controllo gira ogni secondo, anche ad app chiusa. Se si ferma, protegge l'ultimo stop su Bitunix e ti avviso. In un movimento molto veloce lo stop può essere eseguito un po' oltre il suo prezzo. I valori si cambiano in Regole.</p>
       </section>
       <section id="g-prova" className="card liq-anchor">
-        <h2>Prova</h2><p className="body">Un conto finto da 2000 USDT, con i prezzi veri di BTC. È azzurra e ha la scritta PROVA sempre in vista. Non invia mai ordini.</p>
+        <h2>Prova</h2><p className="body">Un conto finto da 2000 USDT, con i prezzi veri di Bitunix. È azzurra e ha la scritta PROVA sempre in vista. Non invia mai ordini.</p>
         <ul className="list">
           <li><b>Entri quando vuoi.</b> Long o Short, da un'idea tua o da un segnale. Scegli leva e margine; stop, perdita, commissioni e liquidazione sono già calcolati.</li>
-          <li><b>Una posizione alla volta,</b> senza target. Lo stop va al pareggio, poi segue, anche ad app chiusa.</li>
+          <li><b>Più posizioni insieme,</b> una per titolo, fino al massimo scelto in Regole. Il saldo è comune: il margine usato si toglie da quello libero.</li>
+          <li><b>Paghi il prezzo vero.</b> Compri a quanto chiede chi vende e vendi a quanto offre chi compra: un titolo con pochi scambi costa di più, come nella realtà.</li>
+          <li><b>Lo stop si muove da solo,</b> senza target. Lo stop va al pareggio, poi segue, anche ad app chiusa.</li>
           <li><b>Trascini lo stop.</b> Prendi la sua etichetta sul grafico, guardi quanto perderesti, poi tocchi «Sposta». Da lì è manuale. Puoi anche allontanarlo: resta segnato nello storico.</li>
           <li><b>«Torna automatico»</b> tiene il più favorevole tra il tuo stop e quello calcolato.</li>
           <li><b>«Chiudi ora»</b> chiude al primo tocco. Poi l'app continua a seguire quel trade, per dirti come sarebbe finito con lo stop.</li>
@@ -143,7 +154,7 @@ export default function LiqGuide({ open }) {
           <li><b>Spento.</b> Decidi tu ogni entrata.</li>
           <li><b>Solo registra.</b> Nessun ordine. Segna cosa avrebbe aperto e come sarebbe finita: serve a capire se conviene.</li>
           <li><b>Vero.</b> Apre da solo i segnali che passano le tue Regole, anche ad app chiusa, con lo stop del segnale e l'uscita «Pareggio e segui». Prima di accenderlo vedi capitale, rischio e risultati registrati.</li>
-          <li><b>Non entra</b> se il segnale ha più di 2 minuti, è finito, o il prezzo si è allontanato; se c'è già una posizione su BTC, anche tua. Il motivo resta nello Storico.</li>
+          <li><b>Non entra</b> se il segnale ha più di 2 minuti, è finito, o il prezzo si è allontanato; se c'è già una posizione su quel titolo, anche tua. Il motivo resta nello Storico.</li>
           <li><b>I limiti lo fermano.</b> Perdita del giorno: niente entrate fino a domani. Due perdite di fila oltre 0,25R: pausa. A mano restano avvisi.</li>
         </ul>
         <p className="note">Spegnerlo ferma solo le nuove entrate: le posizioni aperte restano gestite. «Chiudi tutto» le chiude a mercato, solo in questa sezione.</p>

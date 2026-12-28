@@ -7,7 +7,7 @@ import { D, LiqError, ordersAllowed, getLiqSettings, preview, openTrade, dayStat
 import { minutes } from './minutes.js'
 import { db, q } from './db.js'
 import { asLiq } from './rate.js'
-import { replaySignal, exitOf, autoWants, KINDS, LIQ_PERP } from '../shared/liquidity.js'
+import { replaySignal, exitOf, autoWants, KINDS } from '../shared/liquidity.js'
 
 const KEY = 'liq:auto', AU = 'liq:au:', SIM = 'liq:sim:'
 export const MODES = { off: 'Spento', record: 'Solo registra', real: 'Vero' }
@@ -25,7 +25,6 @@ export async function setAuto(mode, confirm) {
   await D.setMeta(KEY, a)
   return a
 }
-const btc = l => l.filter(t => t.perp === LIQ_PERP)
 const stats = l => { const c = l.filter(t => t.status === 'closed' && t.R !== null); return { n: l.length, open: l.filter(t => t.status === 'open').length, closed: c.length, R: c.reduce((a, t) => a + t.R, 0), pnl: c.reduce((a, t) => a + (t.pnl || 0), 0), win: c.filter(t => t.R > 0.02).length, from: l.at(-1)?.openedAt || null } }
 export const listSims = () => A.rows(SIM, 400)
 
@@ -33,17 +32,18 @@ export const listSims = () => A.rows(SIM, 400)
 export async function autoInfo() {
   const [a, s, sims, trades, st, acc] = await Promise.all([getAuto(), getLiqSettings(), listSims(), D.listTrades(), D.strategyState(), ordersAllowed() ? D.bx.account().catch(() => null) : null])
   const capital = autoCapital(s, acc, st.reserve)
-  return { ...a, allowed: ordersAllowed(), equity: acc?.equity ?? null, reserve: st.reserve, capital, set: s.capital, risk: capital === null ? null : capital * s.riskPct / 100, dayLoss: (capital ?? s.capital) * s.dayLossPct / 100, riskPct: s.riskPct, leverage: s.autoLev, max: s.autoMax, sims: stats(btc(sims)), real: stats(btc(trades).filter(t => t.auto)) }
+  return { ...a, allowed: ordersAllowed(), equity: acc?.equity ?? null, reserve: st.reserve, capital, set: s.capital, risk: capital === null ? null : capital * s.riskPct / 100, dayLoss: (capital ?? s.capital) * s.dayLossPct / 100, riskPct: s.riskPct, leverage: s.autoLev, max: s.autoMax, sims: stats(sims), real: stats(trades.filter(t => t.auto)) }
 }
 export async function autoHistory() {
-  const [sims, au] = (await Promise.all([listSims(), A.rows(AU, 200)])).map(btc)
+  const [sims, au] = await Promise.all([listSims(), A.rows(AU, 200)])
   return { sims: sims.map(({ x, ...t }) => t), simStats: stats(sims), skipped: au.filter(x => x.result === 'saltato').sort((a, b) => b.at - a.at).slice(0, 100) }
 }
 
 const realCapital = async s => { const [acc, st] = await Promise.all([D.bx.account().catch(() => null), D.strategyState()]); return autoCapital(s, acc, st.reserve) }
 
 // Un segnale appena nato. Restituisce la decisione presa, o null se non riguarda l'automatico
-export async function autoSignal(sg) {
+// shut = azione USA a borsa chiusa senza avvisi accesi: con «Vero» non si apre niente in silenzio, con «Solo registra» si segna lo stesso
+export async function autoSignal(sg, { shut = false } = {}) {
   const { mode } = await getAuto()
   if (mode === 'off') return null
   const s = await getLiqSettings()
@@ -51,7 +51,8 @@ export async function autoSignal(sg) {
   const row = { id: sg.id, perp: sg.symbol, side: sg.side, kind: sg.kind, grade: sg.grade, sigAt: sg.at, at: D.now(), mode, result: 'in corso', why: null, trade: null }
   if (!(await D.insert(AU + sg.id, row))) return null // già deciso: mai due ordini per lo stesso segnale
   let r
-  try { r = await withOp('auto', () => decide(sg, s, mode), 25000); if (r?.busy) r = { why: 'un\'altra decisione era ancora in corso' } } catch (e) { r = { why: e.message, told: e.status === 502 } }
+  if (shut && mode === 'real') r = { why: 'borsa USA chiusa: pochi scambi', told: true }
+  else try { r = await withOp('auto', () => decide(sg, s, mode), 25000); if (r?.busy) r = { why: 'un\'altra decisione era ancora in corso' } } catch (e) { r = { why: e.message, told: e.status === 502 } }
   Object.assign(row, { at: D.now(), result: r.trade ? (mode === 'real' ? 'aperto' : 'registrato') : 'saltato', why: r.why || null, trade: r.trade?.id || null })
   await D.setMeta(AU + sg.id, row)
   if (mode === 'real') {

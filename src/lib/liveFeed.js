@@ -1,4 +1,4 @@
-// Prezzo di BTC in tempo reale per la sezione Liquidità: UN WebSocket pubblico di Bitunix (nessuna chiave) con la candela in corso
+// Prezzo in tempo reale del titolo aperto nella sezione Liquidità (use() lo cambia): UN WebSocket pubblico di Bitunix (nessuna chiave) con la candela in corso
 // da 5 minuti. Serve solo a mostrare: i segnali nascono sul server, da candele chiuse.
 //  - se il flusso tace o cade si ricollega da solo (attese crescenti) e intanto il prezzo si legge dal server ogni pochi secondi;
 //  - senza dati nuovi, o con il prezzo identico troppo a lungo, `stale` diventa true;
@@ -24,8 +24,9 @@ export function countdown(now, ms = M5) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-export function createFeed({ Socket, fetchPrice, doc = null, symbol = 'BTCUSDT' }) {
+export function createFeed({ Socket, fetchPrice, doc = null, symbol: first = 'BTCUSDT' }) {
   const subs = new Set()
+  let symbol = first
   let ws = null, timer = 0, retryAt = 0, retry = 0, wsAt = 0, openedAt = 0, pingAt = 0, pollAt = 0, polling = false, gen = 0, offs = []
   let snap = null, gotAt = 0, movedAt = 0, startedAt = 0, flag = ''
   const now = () => Date.now()
@@ -65,7 +66,7 @@ export function createFeed({ Socket, fetchPrice, doc = null, symbol = 'BTCUSDT' 
     polling = true; pollAt = now()
     const g = gen
     try {
-      const x = await fetchPrice()
+      const x = await fetchPrice(symbol)
       if (g !== gen || live() || !(x?.price > 0)) return
       if (!offs.length && x.at > 0) offs = [x.at - now()]
       const t = Math.floor(api.time() / M5) * M5, p = snap?.bar, c = x.price
@@ -90,10 +91,13 @@ export function createFeed({ Socket, fetchPrice, doc = null, symbol = 'BTCUSDT' 
   doc?.addEventListener('visibilitychange', () => (doc.hidden ? stop() : start()))
   const api = {
     // price e bar sono null finché non arriva niente; age = da quanto il prezzo è fermo
-    snapshot: () => ({ price: null, bar: null, ...snap, stale: stale(), down: down(), age: now() - Math.max(now() - gotAt > STALE_MS ? gotAt : movedAt, startedAt) }),
+    snapshot: () => ({ symbol, price: null, bar: null, ...snap, stale: stale(), down: down(), age: now() - Math.max(now() - gotAt > STALE_MS ? gotAt : movedAt, startedAt) }),
     time: () => now() + (offs.length ? Math.max(...offs) : 0), // ora dell'exchange
     timed: () => offs.length > 0,
     running: () => !!timer,
+    symbol: () => symbol,
+    // altro titolo: si riparte da zero, nessun prezzo di quello prima. Chi ascolta lo sa subito dopo (si può chiamare mentre React disegna)
+    use(s) { if (s === symbol) return; const on = !!timer; stop(); symbol = s; snap = null; gotAt = movedAt = 0; startedAt = now(); if (on) start(); Promise.resolve().then(emit) },
     subscribe(f) { subs.add(f); start(); return () => { subs.delete(f); if (!subs.size) stop() } },
   }
   return api

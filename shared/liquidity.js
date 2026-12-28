@@ -5,9 +5,9 @@
 import { ny } from './time.js'
 
 export const TF_MS = { '5m': 300000, '15m': 900000, '1h': 3600000, '4h': 14400000 }
-// La sezione lavora solo su BTC a 5 minuti; i segnali di altri titoli (o di BTC a 15 minuti) restano salvati, fuori da elenchi e statistiche
+// La sezione lavora solo a 5 minuti, su tutti i titoli di Bitunix; i segnali a 15 minuti restano salvati, fuori da elenchi e statistiche. LIQ_PERP = titolo di partenza
 export const LIQ_PERP = 'BTCUSDT', LIQ_TF = '5m'
-export const inScope = g => g?.symbol === LIQ_PERP && (g.tf || LIQ_TF) === LIQ_TF
+export const inScope = g => !!g?.symbol && (g.tf || LIQ_TF) === LIQ_TF
 export const KINDS = {
   sweep: { label: 'Sweep con rifiuto', truth: 'falsa', what: 'ha bucato il livello, ha richiuso dentro e la candela dopo ha confermato' },
   falso: { label: 'Falso breakout', truth: 'falsa', what: 'è uscito dal range, è rientrato entro due candele e ha confermato' },
@@ -30,15 +30,15 @@ export const EXIT_DEFAULTS = { beMargin: 0.1, trailAtr: 1.5, trailMin: 0.2, trai
 export const TIGHT_DEFAULTS = { sMargin: 0.03, sAtr: 1, sMin: 0.1, sMax: 0.25 }
 // Automatico: autoPerps null = tutti i titoli seguiti; autoAway = quanto può essersi spostato il prezzo, in % della distanza dello stop
 export const AUTO_DEFAULTS = { autoPerps: null, autoKinds: ['sweep', 'falso', 'breakout', 'retest', 'bilaterale'], autoGrade: 'B', autoGood: true, autoLev: 7, autoMax: 2, autoLate: 2, autoAway: 25 }
-export const LIQ_DEFAULTS = { capital: 2000, riskPct: 0.4, dayLossPct: 2, pauseMin: 20, minRR: 1.5, dayBlock: false, leverage: 7, exitOn: true, ...EXIT_DEFAULTS, ...TIGHT_DEFAULTS, ...AUTO_DEFAULTS }
+export const LIQ_DEFAULTS = { capital: 2000, riskPct: 0.4, dayLossPct: 2, pauseMin: 20, minRR: 1.5, dayBlock: false, leverage: 7, exitOn: true, pvMax: 5, ...EXIT_DEFAULTS, ...TIGHT_DEFAULTS, ...AUTO_DEFAULTS }
 const LIMITS = {
-  capital: [10, 1e7], riskPct: [0.05, 10], dayLossPct: [0.1, 50], pauseMin: [0, 600], minRR: [0.1, 10], leverage: [1, 200],
+  capital: [10, 1e7], riskPct: [0.05, 10], dayLossPct: [0.1, 50], pauseMin: [0, 600], minRR: [0.1, 10], leverage: [1, 200], pvMax: [1, 10],
   beMargin: [0, 5], trailAtr: [0.1, 20], trailMin: [0.02, 10], trailMax: [0.02, 10], trailTight: [0.02, 10], stopStep: [0.01, 1], sMargin: [0, 5], sAtr: [0.1, 20], sMin: [0.02, 10], sMax: [0.02, 10], autoLev: [1, 200], autoMax: [1, 20], autoLate: [0.5, 10], autoAway: [1, 100],
 }
 export function cleanLiqSettings(x = {}) {
   const out = { ...LIQ_DEFAULTS, dayBlock: x?.dayBlock === true, exitOn: x?.exitOn !== false }
   for (const [k, [lo, hi]] of Object.entries(LIMITS)) { const v = +x?.[k]; if (x?.[k] !== null && x?.[k] !== '' && Number.isFinite(v) && v >= lo && v <= hi) out[k] = v }
-  for (const k of ['leverage', 'autoLev', 'autoMax']) out[k] = Math.round(out[k])
+  for (const k of ['leverage', 'autoLev', 'autoMax', 'pvMax']) out[k] = Math.round(out[k])
   if (Array.isArray(x?.autoPerps)) out.autoPerps = [...new Set(x.autoPerps.filter(p => /^[A-Z0-9]{2,24}$/.test(p)))].slice(0, 100)
   if (Array.isArray(x?.autoKinds)) out.autoKinds = AUTO_DEFAULTS.autoKinds.filter(k => x.autoKinds.includes(k))
   if (['A', 'B', 'C'].includes(x?.autoGrade)) out.autoGrade = x.autoGrade
@@ -597,8 +597,10 @@ export function settleSignal(g, { bars = [], live = null, price = null, tf = g.t
 }
 
 // Regole dei titoli sorvegliati (comportamenti, voto minimo, avvisi facoltativi, disegni a mano)
-export const WATCH_DEFAULTS = { tf: '5m', alerts: true, kinds: KIND_LIST, minGrade: 'C', onlyGood: false, range: true, sweep: false, cancel: false, manual: [] }
-export function cleanWatch(x = {}, old = {}) {
+export const WATCH_DEFAULTS = { tf: '5m', alerts: true, kinds: KIND_LIST, minGrade: 'B', onlyGood: false, range: false, sweep: false, cancel: false, closed: false, manual: [] } // closed: avvisi anche a borsa USA chiusa (solo azioni)
+export function cleanWatch(x = {}, old0 = {}) {
+  // righe salvate prima del 28/12/2026 (senza v) con le scelte di allora, tutti i voti e i range: di base ora avvisano solo i segnali con voto A e B
+  const old = old0 && !(old0.v >= 2) ? { ...old0, minGrade: old0.minGrade === 'C' ? 'B' : old0.minGrade || 'B', range: false } : old0
   const w = { ...WATCH_DEFAULTS, ...old, ...x }
   const pos = v => Number.isFinite(+v) && +v > 0
   const manual = (Array.isArray(w.manual) ? w.manual : []).slice(0, 20).map(m => {
@@ -608,12 +610,13 @@ export function cleanWatch(x = {}, old = {}) {
     return null
   }).filter(Boolean)
   return {
-    tf: LIQ_TF, alerts: w.alerts !== false, kinds: KIND_LIST.filter(k => (w.kinds || []).includes(k)), minGrade: GRADES.includes(w.minGrade) ? w.minGrade : 'C',
-    onlyGood: w.onlyGood === true, range: w.range !== false, sweep: w.sweep === true, cancel: w.cancel === true, manual, since: old.since || Date.now(),
+    tf: LIQ_TF, alerts: w.alerts !== false, kinds: KIND_LIST.filter(k => (w.kinds || []).includes(k)), minGrade: GRADES.includes(w.minGrade) ? w.minGrade : 'B',
+    onlyGood: w.onlyGood === true, range: w.range === true, sweep: w.sweep === true, cancel: w.cancel === true, closed: w.closed === true, manual, v: 2, since: old.since || Date.now(),
   }
 }
 // Segnale valido per l'automatico: filtri delle Regole e un lato suggerito. «Aspetta il retest» non entra mai; «meglio stare fuori» solo
 // se hai allargato tu i filtri (voto C o anche i non convenienti): allora vale il lato del segnale
 export const autoWants = (s, g) => (!s.autoPerps || s.autoPerps.includes(g.symbol)) && s.autoKinds.includes(g.kind) && gradeAtLeast(g.grade, s.autoGrade) && (!s.autoGood || g.good)
   && (g.advice === (g.side > 0 ? 'long' : 'short') || (g.advice === 'fuori' && (!s.autoGood || s.autoGrade === 'C')))
-export const wantsSignal = (w, sg) => !!w?.alerts && w.kinds.includes(sg.kind) && gradeAtLeast(sg.grade, w.minGrade) && (!w.onlyGood || sg.good)
+// shut = azione USA a borsa chiusa
+export const wantsSignal = (w, sg, shut = false) => !!w?.alerts && (!shut || w.closed) && w.kinds.includes(sg.kind) && gradeAtLeast(sg.grade, w.minGrade) && (!w.onlyGood || sg.good)

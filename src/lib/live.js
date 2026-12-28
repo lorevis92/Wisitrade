@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createFeed } from './liveFeed.js'
 import { get } from './api.js'
 
-export const feed = createFeed({ Socket: globalThis.WebSocket, fetchPrice: () => get('/api/liq/price'), doc: document })
+export const feed = createFeed({ Socket: globalThis.WebSocket, fetchPrice: s => get(`/api/liq/price?symbol=${s}`), doc: document })
 export const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
 export function useLive() {
@@ -11,15 +11,15 @@ export function useLive() {
   useEffect(() => feed.subscribe(set), [])
   return s
 }
-// prezzo mostrato: scivola verso l'ultimo ricevuto invece di saltare
-export function useLivePrice(on = true) {
-  const [p, set] = useState(() => (on ? feed.snapshot().price : null)), cur = useRef(p)
+// prezzo mostrato: scivola verso l'ultimo ricevuto invece di saltare. symbol = titolo aspettato: con un altro titolo aperto resta null
+export function useLivePrice(symbol) {
+  const of = s => (s.symbol === symbol ? s.price : null), [p, set] = useState(() => of(feed.snapshot())), cur = useRef(p)
   useEffect(() => {
-    if (!on) return
     let raf = 0
     const put = v => { cur.current = v; set(v) }
+    put(of(feed.snapshot()))
     const off = feed.subscribe(s => {
-      if (!(s.price > 0)) return
+      if (!(of(s) > 0)) return
       cancelAnimationFrame(raf)
       const from = cur.current, to = s.price, t0 = performance.now()
       if (from === to) return
@@ -28,19 +28,6 @@ export function useLivePrice(on = true) {
       raf = requestAnimationFrame(step)
     })
     return () => { off(); cancelAnimationFrame(raf) }
-  }, [on])
+  }, [symbol])
   return p
-}
-// true per un po' quando il prezzo ha superato il punto in cui lo stop si muove: la pagina rilegge subito la posizione. list = [{ side, rise }]
-export function useStopDue(list) {
-  const key = JSON.stringify(list.filter(x => x.rise > 0).map(x => [x.side, x.rise])), [due, set] = useState(false)
-  useEffect(() => {
-    set(false)
-    const l = JSON.parse(key)
-    if (!l.length) return
-    let id = 0
-    const off = feed.subscribe(s => { if (!id && s.price > 0 && l.some(([side, p]) => side * (s.price - p) >= 0)) { set(true); id = setTimeout(() => set(false), 20000) } })
-    return () => { off(); clearTimeout(id) }
-  }, [key])
-  return due
 }

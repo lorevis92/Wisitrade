@@ -24,7 +24,7 @@ import { bitunix } from './exchanges/bitunix.js'
 import { ASSET_MAP } from '../shared/assets.js'
 import { settingsFor, isTradingDay, tierFor, liqPriceOf } from '../shared/opening.js'
 import { ENTRY_UNTIL } from '../shared/engine.js'
-import { cleanLiqSettings, planFor, netRR, settleSignal, exitOf, bePrice, exitPhase, riseAt, addLag, CASHBACK, FEE, SLIP, KINDS, ADVICE, LIQ_PERP, upnlOf } from '../shared/liquidity.js'
+import { cleanLiqSettings, planFor, netRR, settleSignal, exitOf, bePrice, exitPhase, riseAt, addLag, CASHBACK, FEE, SLIP, KINDS, ADVICE, upnlOf } from '../shared/liquidity.js'
 
 export class LiqError extends Error { constructor(msg, status = 400, extra = {}) { super(msg); this.status = status; this.extra = extra } }
 export const LIQ_PREFIX = 'wl'
@@ -33,7 +33,6 @@ const LIQ_FEE = 0.1 // commissione di liquidazione stimata, come nella strategia
 
 // Dipendenze sostituibili nelle prove (tests/liquidity-orders.test.mjs)
 export const D = {
-  only: LIQ_PERP, // unico titolo su cui si apre; le posizioni già aperte su altri titoli si gestiscono fino alla chiusura
   bx, getPairs, getMeta, setMeta, now: () => Date.now(), wait: ms => new Promise(r => setTimeout(r, ms)), nyInfo: () => nyInfo(),
   autoStops: null, context: null, atr: async () => null, notify: async () => {}, // da server/liquidity.js: zone del titolo e notifiche
   insert: async (key, value) => !(await db().from('wt_meta').insert({ key, value })).error,
@@ -110,7 +109,6 @@ export const autoCapital = (s, acc, reserve = 0) => (acc ? Math.max(0, Math.min(
 export async function preview(input, auto = null) {
   const perp = String(input.symbol || '').toUpperCase(), side = input.side === -1 ? -1 : input.side === 1 ? 1 : 0
   if (!/^[A-Z0-9]{2,24}$/.test(perp) || !side) throw new LiqError('Ordine non valido')
-  if (D.only && perp !== D.only) throw new LiqError(`La sezione apre solo su ${short(D.only)}`)
   const allowed = ordersAllowed()
   const chosen = v => (Number.isFinite(+v) && +v > 0 ? +v : null)
   const uStop = chosen(input.stop), uTarget = chosen(input.target)

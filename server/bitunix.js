@@ -57,9 +57,16 @@ export async function klinesBack(symbol, interval, total, { endTime } = {}) {
 }
 
 // Prezzo di adesso dal book (metà tra miglior acquisto e vendita): è in tempo reale, mentre l'ultimo prezzo di `tickers` può avere 1–3 secondi
-export async function bookPrice(symbol) {
-  const d = await getJson(`/api/v1/futures/market/depth?symbol=${symbol}&limit=1`, { timeout: 4000 }), a = +d?.asks?.[0]?.[0], b = +d?.bids?.[0]?.[0]
-  return a > 0 && b > 0 ? (a + b) / 2 : null
+// { p, a, b }: a = vendite, b = acquisti, 15 livelli [prezzo, quantità] dal migliore; null se un lato è vuoto
+export async function bookNow(symbol) {
+  const d = await getJson(`/api/v1/futures/market/depth?symbol=${symbol}&limit=15`, { timeout: 4000 }), lv = l => (l || []).map(x => [+x[0], +x[1]]).filter(x => x[0] > 0 && x[1] > 0), a = lv(d?.asks), b = lv(d?.bids)
+  return a.length && b.length ? { p: (a[0][0] + b[0][0]) / 2, a, b } : null
+}
+// Prezzo e scambi di 24 ore (USDT) di tutti i titoli con una richiesta: { SIMBOLO: { p, vol } }
+export async function market24() {
+  const data = await getJson('/api/v1/futures/market/tickers', { timeout: 6000 }), out = {}
+  for (const t of data || []) { const p = +t.lastPrice || +t.last; if (p > 0) out[t.symbol] = { p, vol: +t.quoteVol || 0 } }
+  return out
 }
 export async function tickers(symbols) {
   const out = {}

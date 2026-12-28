@@ -3,24 +3,20 @@
 // at (ultimo giro), ok (ultimo prezzo letto), on (posizioni da gestire) }. Dura al massimo 12 minuti; dopo 10 la chiamata del minuto
 // ne prende il posto e il vecchio, che rilegge `liq:follow` a ogni giro, si ferma: nessun buco. Se due si incrociano, ogni modifica
 // passa da withOp e rilegge la posizione, quindi lo stop non torna mai indietro.
-// Prezzi: flusso in tempo reale di Bitunix (server/liquidity-stream.js), con tutti i massimi e minimi tra un giro e l'altro. Se cade si passa alle
+// Prezzi: flusso in tempo reale di Bitunix (shared/stream.js), con tutti i massimi e minimi tra un giro e l'altro. Se cade si passa alle
 // richieste ogni secondo, con la precedenza delle posizioni, mentre si ricollega; i minuti non visti per intero si riguardano dalla candela chiusa.
 // Se si interrompe, protegge l'ultimo stop su Bitunix. Le regole dell'uscita sono in shared/liquidity.js (followStep).
 import { D, ordersAllowed, withOp, getTrade, managed, gone, watchPos, raiseStop } from './liquidity-orders.js'
 import { asLiq, usaBusy } from './rate.js'
 import { heartbeat, mine } from './liquidity-beat.js'
-import { createStream } from './liquidity-stream.js'
-import { klines, bookPrice } from './bitunix.js'
-import { followTicks, riseAt, LIQ_PERP } from '../shared/liquidity.js'
+import { createStream } from '../shared/stream.js'
+import { klines } from './bitunix.js'
+import { pricesNow } from './liquidity-prices.js'
+import { followTicks, riseAt } from '../shared/liquidity.js'
 
 const KEY = 'liq:follow', FX = 'liq:fx:'
 export const HANDOVER = 600000, MAX_MS = 720000, STALE = 8000, STALL = 60000, M1 = 60000
-// prezzi a richiesta: BTC dal book, che è in tempo reale; altri titoli (posizioni di prima) dal ticker
-async function price(perps) {
-  const out = {}, rest = perps.filter(p => p !== LIQ_PERP)
-  await Promise.all([perps.includes(LIQ_PERP) && bookPrice(LIQ_PERP).then(p => { out[LIQ_PERP] = p }), rest.length && D.bx.tickers(rest).then(x => { for (const p of rest) out[p] = x[p]?.last })])
-  return out
-}
+const price = async perps => Object.fromEntries(Object.entries(await pricesNow(perps)).map(([k, x]) => [k, x.p]))
 export const F = { stream: symbols => createStream({ symbols, now: () => D.now() }), klines: p => klines(p, '1m', 15), price, atr: async () => null, busy: usaBusy, sleep: ms => new Promise(r => setTimeout(r, ms)), id: () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}` } // atr: da server/liquidity.js, ATR% a 5 minuti
 const short = p => p.replace(/USDT$/, '')
 const limitTime = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('tempo scaduto')), ms).unref?.())])

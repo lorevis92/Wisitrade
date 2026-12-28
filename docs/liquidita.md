@@ -1,16 +1,26 @@
 # Sezione Liquidità
 
-Lavora solo su **BTCUSDT a 5 minuti** su Bitunix (contesto a 1 e 4 ore): sorveglia, avvisa quando la mossa è stata fatta e suggerisce. Apre Lorenzo, oppure l'automatico se Lorenzo lo mette su «Vero». È separata da Apertura USA. Metodo dal manuale «Dalla parte della liquidità» (il PDF non è nel repository, che è pubblico). **Risultati su BTC dal 2022 in docs/liquidita-btc.md: con queste regole la sezione è in perdita, circa −0,4R a trade, con tutte e tre le uscite.** Le soglie segnate con ◆ sono scelte di chi ha scritto il codice, non del manuale.
+Lavora su **tutti i titoli di Bitunix, solo a 5 minuti** (contesto a 1 e 4 ore): sorveglia, avvisa quando la mossa è stata fatta e suggerisce. Apre Lorenzo, oppure l'automatico se Lorenzo lo mette su «Vero». È separata da Apertura USA. Metodo dal manuale «Dalla parte della liquidità» (il PDF non è nel repository, che è pubblico). **Risultati su BTC dal 2022 in docs/liquidita-btc.md: con queste regole la sezione è in perdita, circa −0,4R a trade, con tutte e tre le uscite.** Le soglie segnate con ◆ sono scelte di chi ha scritto il codice, non del manuale.
 
 File: `shared/liquidity.js` (motore), `server/liquidity.js` (giro ogni minuto, notifiche, dati della pagina), `server/liquidity-orders.js` (ordini), `src/pages/Liquidity.jsx`, `src/components/LiqChart.jsx`, `LiqTrade.jsx`, `LiqGuide.jsx`.
 
-## Solo BTC a 5 minuti
-Dal 28/12/2026 (`LIQ_PERP`, `LIQ_TF`, `inScope` in `shared/liquidity.js`) valgono solo BTC e i 5 minuti per sorveglianza, avvisi, automatico, ordini e storico.
-- I segnali di altri titoli, e quelli di BTC a 15 minuti, restano salvati ma fuori da elenco e statistiche. Quelli ancora aperti completano solo l'esito.
-- Le regole di altri titoli in `liq:watch` restano salvate e non si leggono.
-- Una posizione già aperta su un altro titolo si gestisce fino alla chiusura e si vede nella pagina. Nuove aperture solo su BTC (`D.only`).
-- I trade veri chiusi su altri titoli restano in elenco, fuori dalle statistiche; contano comunque nella perdita del giorno.
-- La pagina si apre sul grafico di BTC, con sotto stato, posizione aperta, segnali e automatico.
+## Titoli
+Dal 28/12/2026 sera la sezione è tornata su tutti i titoli di Bitunix, sempre solo a 5 minuti (`inScope`). Le regole di segnali e stop non sono cambiate.
+- **Seguiti** (`liq:watch`, al massimo 40): l'app cerca i segnali solo su questi. Al primo avvio (`liq:list`) ai titoli già seguiti (BTC, NVDA, TSLA, con i loro disegni) si aggiungono i consigliati: BTC, ETH, SOL, XAU (oro), SNDK, NVDA, MSTR, MU, QQQ, TSLA. Un titolo tolto non torna da solo.
+- L'elenco consigliato (`STARTERS` in `shared/titles.js`) usa gli scambi medi di 14 giorni. Gli ETF a leva sono esclusi: Bitunix non accetta i loro ordini via API.
+- Gruppi in `shared/titles.js`: crypto, oro, azioni, altro. Bitunix non dice di che tipo è una coppia: un'azione nuova finisce tra le crypto finché non si aggiunge lì.
+- Titoli sopra il grafico: puntino = segnale attivo, Long o Short = posizione aperta. «Cerca titoli» apre tutti i titoli con gli scambi di 24 ore (`/api/liq/titles`).
+- Azioni USA fuori dalle 9:30–16:00 di New York: segnali registrati senza notifica, se non si accende «Anche a borsa USA chiusa» per quel titolo. In quelle ore anche l'automatico «Vero» non apre, «Solo registra» sì.
+- **Notifiche:** di base solo voto A e B e nessun avviso per i range. Più segnali dello stesso giro diventano una notifica sola (`groupSignals`).
+- I segnali di BTC a 15 minuti restano salvati ma fuori da elenco e statistiche.
+- **Richieste a Bitunix**, misurate con prezzi veri: 10 titoli dopo un riavvio 40 richieste in 14 secondi, mai più di 5 al secondo; 40 titoli circa un minuto. Mentre lavora Apertura USA le candele hanno 1 richiesta al secondo, quindi con tanti titoli gli avvisi arrivano più tardi.
+
+## Prova con più posizioni
+- Una per titolo, massimo 5 (`pvMax`, da 1 a 10 in Regole). Tutte stanno nella stessa riga `liq:pv:acc` (`ps`): il saldo è comune, dal libero si tolgono margine e commissione d'entrata.
+- Si entra e si esce al prezzo vero del book (15 livelli, `walk` in `shared/paper.js`): chi compra paga la vendita. Lo stop scatta sul prezzo degli scambi ed esce al prezzo del book, mai meglio di quello che lo ha fatto scattare. Nei tratti ricostruiti dalle candele vale lo slittamento stimato.
+- Un solo flusso (`shared/stream.js`) per tutti i titoli: aggiungerne o toglierne uno non fa ricollegare. Un titolo muto si legge a richieste senza fermare gli altri. Se cade tutto: fino a 3 titoli il book di ognuno, di più una richiesta sola per tutti (`server/liquidity-prices.js`), con 1–3 secondi di ritardo.
+- **Ritardo misurato con 5 posizioni insieme** (BTC, ETH, SOL, oro, NVDA; prezzi veri, conto finto, 12 minuti con soglie strette per avere tanti casi, su un computer e non su Vercel): spostamento dello stop 0,17 secondi in media, 1,0 al massimo (1,4 contando dal primo prezzo visto dall'app); chiusura 0,15 in media, 0,8 al massimo. Circa 100 spostamenti e 80 chiusure.
+- Prove: `node tests/liquidity-titles.test.mjs`.
 
 ## Prezzo in tempo reale
 `src/lib/liveFeed.js` (flusso) e `src/lib/live.js` (React). Solo per mostrare: i segnali nascono sul server da candele chiuse.
@@ -62,8 +72,8 @@ Accesa di base, long e short, solo per le posizioni nuove: i valori delle Regole
 - **Storico**: `server/liquidity-replay.js` rivede ogni segnale su candele da 1 minuto (le più fini di Bitunix) con stop o target, «Pareggio e segui» e la stretta (0,03%; 1 ATR tra 0,10% e 0,25%). Dentro una candela conta il caso peggiore, segnato come dubbio. Risultati in `liq:x:<id>`, ricalcolati se cambiano i valori nelle Regole.
 
 ## Prezzi del controllo ogni secondo
-- `server/liquidity-stream.js`: flusso pubblico di Bitunix (ogni scambio, ultimo prezzo, candela in corso). A ogni giro il controllo riceve in ordine tutti i prezzi arrivati: un massimo o un minimo di un attimo conta. Un prezzo che fa muovere o scattare lo stop sveglia subito il giro. Se il prezzo di adesso è già oltre lo stop nuovo si chiude; nel Reale prima si conferma con una richiesta.
-- Flusso muto da 4 secondi: prezzo a richieste ogni secondo, con la priorità delle posizioni anche per la Prova, mentre si ricollega. Per BTC si legge il book, che è in tempo reale: il ticker ha 1–3 secondi di ritardo.
+- `shared/stream.js`: flusso pubblico di Bitunix (ogni scambio, ultimo prezzo, candela in corso). A ogni giro il controllo riceve in ordine tutti i prezzi arrivati: un massimo o un minimo di un attimo conta. Un prezzo che fa muovere o scattare lo stop sveglia subito il giro. Se il prezzo di adesso è già oltre lo stop nuovo si chiude; nel Reale prima si conferma con una richiesta.
+- Flusso muto da 4 secondi: prezzo a richieste ogni secondo, con la priorità delle posizioni anche per la Prova, mentre si ricollega. Fino a 3 titoli si legge il book, che è in tempo reale: il ticker ha 1–3 secondi di ritardo.
 - **Mai usare `klines` per il prezzo di adesso: a richiesta Bitunix dà solo minuti già chiusi.** Fino al 28/12/2026 la Prova lo faceva e vedeva il prezzo una volta al minuto: per questo stop, chiusura ed entrata erano in ritardo fino a 60 secondi. Il Reale leggeva il ticker.
 - I minuti chiusi si confrontano con la loro candela: quello che il controllo non ha visto si recupera ed è segnato.
 - `server/liquidity-beat.js`: segnale di vita separato dal giro, vale anche mentre si aspetta un prezzo. Nessun altro controllo parte al suo posto; se il giro resta fermo oltre 45 secondi si può sostituire.
@@ -75,7 +85,7 @@ Scheda «Prova», azzurra (`--prova`, colore usato solo lì), con la scritta PRO
 
 - **Mai ordini veri.** `server/liquidity-paper.js` importa da `bitunix.js` solo dati pubblici e non importa mai `liquidity-orders.js`, `liquidity-follow.js`, `live.js` o gli exchange. Una prova controlla le importazioni; un'altra fa un giro completo con chiavi e `LIVE_TRADING` accesi e verifica che partano solo letture pubbliche senza firma. Non toglierle.
 - **Conto.** 2000 USDT. Il saldo cambia solo con i trade chiusi, al netto di commissioni e funding. Il cashback (30% delle commissioni, anche quella d'entrata) è a parte.
-- **Entrata.** A mercato, al prezzo del book letto in quel momento più lo 0,01% di slittamento; commissione 0,06% per lato. Stop strutturale come nel Reale: quello del segnale se il lato è lo stesso e il segnale è vivo, altrimenti oltre la liquidità più vicina, o 1,5 volte l'ATR. Se lo stop è cambiato di oltre un quarto della distanza rispetto a quello mostrato, si fa rivedere. Margine consigliato: rischio delle Regole (0,4%) sul saldo della Prova, mai più del saldo. Bloccano solo: minimo di Bitunix, leva massima, saldo, stop oltre la liquidazione.
+- **Entrata.** A mercato, al prezzo vero del book per quella quantità; commissione 0,06% per lato. Stop strutturale come nel Reale: quello del segnale se il lato è lo stesso e il segnale è vivo, altrimenti oltre la liquidità più vicina, o 1,5 volte l'ATR. Se lo stop è cambiato di oltre un quarto della distanza rispetto a quello mostrato, si fa rivedere. Margine consigliato: rischio delle Regole (0,4%) sul saldo della Prova, mai più del saldo. Bloccano solo: minimo di Bitunix, leva massima, saldo, stop oltre la liquidazione.
 - **Uscita.** `followStep` e `bePrice` del Reale, senza target e quindi senza stretta. Slittamento d'uscita: quello misurato nel Reale, almeno 0,01%.
 - **Stop manuale.** Si trascina dall'etichetta (con il mouse anche dalla linea) e si conferma con «Sposta». Può allontanarsi, mai oltre il prezzo o la liquidazione. Il calcolo automatico continua dietro le quinte; «Torna automatico» prende il più favorevole. Se il prezzo ha già superato lo stop calcolato non si chiude: il calcolo riparte da quel momento.
 - **Controllo ogni secondo**, anche ad app chiusa, con il suo turno (`liq:pv:follow`) e i prezzi del flusso (sopra). Se resta fermo oltre 15 secondi recupera dalle candele da 1 minuto: prima lo stop, poi il guadagno.
@@ -89,7 +99,7 @@ Scheda «Prova», azzurra (`--prova`, colore usato solo lì), con la scritta PRO
 
 ## Automatico
 `server/liquidity-auto.js`, scelta in wt_meta `liq:auto`, spento di base: **Spento**, **Solo registra** (nessun ordine), **Vero** (solo con conferma, `LIVE_TRADING=on` e chiavi).
-- Filtri nelle Regole: comportamenti, voto minimo B, solo convenienti, leva. Una posizione alla volta su BTC, contando anche le tue. «Conveniente» = strada fino al target rispetto allo stop, tolti i costi (R:R netto) almeno pari al minimo. Entra solo se il lato è suggerito; con i filtri allargati da Lorenzo (voto C o anche non convenienti) anche con «meglio stare fuori», mai con «aspetta il retest».
+- Filtri nelle Regole: comportamenti, voto minimo B, solo convenienti, leva. Al massimo 2 posizioni insieme di base (`autoMax` in Regole), una per titolo, contando anche le tue. «Conveniente» = strada fino al target rispetto allo stop, tolti i costi (R:R netto) almeno pari al minimo. Entra solo se il lato è suggerito; con i filtri allargati da Lorenzo (voto C o anche non convenienti) anche con «meglio stare fuori», mai con «aspetta il retest».
 - Un segnale si decide una volta sola (`liq:au:<id>`, chiave primaria, scritta prima dell'ordine) e una decisione alla volta (`liq:op:auto`). Non entra con più di 2 minuti di ritardo dalla chiusura della candela, segnale finito, prezzo spostato oltre il 25% della distanza dello stop, titolo già in posizione, massimo raggiunto. Il motivo si salva e si vede nello Storico.
 - L'ordine passa da `openTrade` con tutte le protezioni; gli avvisi che a mano chiedono conferma qui fermano l'entrata. Uscita sempre «Pareggio e segui».
 - Capitale = quello delle Regole, mai oltre il saldo vero di Bitunix meno i fondi dedicati ad Apertura USA non impegnati (solo se il suo Reale Bitunix è acceso). Rischio, margine e limite del giorno si calcolano su quello.

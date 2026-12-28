@@ -1,14 +1,13 @@
-// Prove del prezzo in tempo reale (src/lib/liveFeed.js) e del campo «solo BTC a 5 minuti», con flusso, orologio e database finti.
+// Prove del prezzo in tempo reale (src/lib/liveFeed.js) e del campo «tutti i titoli, solo a 5 minuti», con flusso, orologio e database finti.
 // node tests/liquidity-live.test.mjs
 import assert from 'node:assert/strict'
 import { mock } from 'node:test'
 import { createFeed, mergeBars, countdown, M5 } from '../src/lib/liveFeed.js'
 import { fakeDb } from './fakes.mjs'
 import { __setDb } from '../server/db.js'
-import { getWatch, setWatch, listSignals, signalHistory, signalPayload } from '../server/liquidity.js'
-import { D, preview } from '../server/liquidity-orders.js'
-import { autoHistory } from '../server/liquidity-auto.js'
-import { cleanWatch, inScope, upnlOf } from '../shared/liquidity.js'
+import { getWatch, setWatch, listSignals, signalHistory, signalPayload, groupSignals } from '../server/liquidity.js'
+import { STARTERS, groupOf, isShut } from '../shared/titles.js'
+import { cleanWatch, wantsSignal, inScope, upnlOf } from '../shared/liquidity.js'
 
 const results = [], test = async (n, fn) => { try { await fn(); results.push(['OK', n]) } catch (e) { results.push(['ERRORE', `${n} · ${e.stack.split('\n').slice(0, 4).join(' ')}`]) } }
 const T0 = 1_800_000_000_000, SKEW = 700
@@ -51,13 +50,25 @@ await test('candele: in corso aggiornata, nuova aggiunta una volta, chiusa mai r
   assert.deepEqual(mergeBars(B, L).at(-1), { t, o: 100, h: 104, l: 94, c: 102, v: 9 }); assert.equal(mergeBars(B, { ...L, t: t + M5 }).length, 3); assert.equal(mergeBars(B, { ...L, t: t - M5 }), B); assert.equal(B[1].c, 99)
   assert.equal(mergeBars(B, { t, o: 98, h: 98, l: 98, c: 98, v: 0, part: true }).at(-1).o, 100)
 })
-await test('solo BTC a 5 minuti: sorveglianza, storico, automatico e ordini; il resto salvato non si tocca', async () => {
+await test('altro titolo: stesso flusso, prezzo di prima dimenticato subito, richieste sul titolo nuovo', async () => {
+  const f = setup(); let s; f.subscribe(x => { s = x }); socks[0].open(); socks[0].msg(100); assert.equal(s.price, 100); f.use('NVDAUSDT'); assert.equal(f.snapshot().price, null); assert.equal(f.snapshot().symbol, 'NVDAUSDT'); await null; await null; assert.equal(s.price, null)
+  const w = socks.at(-1); assert.notEqual(w, socks[0]); assert.equal(socks[0].readyState, 3); w.open(); assert.equal(w.sent[0].args[0].symbol, 'NVDAUSDT'); w.msg(50, {}); w.onmessage({ data: JSON.stringify({ ch: 'market_kline_5min', symbol: 'NVDAUSDT', ts: Date.now(), data: { o: '20', h: '21', l: '19', b: '5', c: '20.5' } }) }); assert.equal(s.price, 20.5, 'mai il prezzo dell\'altro'); f.use('NVDAUSDT'); assert.equal(s.price, 20.5)
+})
+await test('titoli: tornano quelli seguiti prima con i loro disegni, più i consigliati, una volta sola; voto C e range di prima non avvisano più', async () => {
   mock.timers.reset(); const mk = (symbol, tf, i) => ({ key: `liq:sig:${T0 + i}:${symbol}:sweep`, value: { id: `${T0 + i}:${symbol}:sweep`, symbol, tf, kind: 'sweep', side: 1, grade: 'A', at: T0 + i, t: T0 + i - M5, outcome: 'stop', R: -1 } })
-  const nv = { ...cleanWatch({ minGrade: 'A' }), tf: '15m' }, db = fakeDb({ wt_meta: [{ key: 'liq:watch', value: { NVDAUSDT: nv, BTCUSDT: { ...cleanWatch({ minGrade: 'B' }), tf: '15m' } } }, mk('BTCUSDT', '5m', 1), mk('BTCUSDT', '15m', 2), mk('NVDAUSDT', '5m', 3), ...['BTCUSDT', 'NVDAUSDT'].map((perp, i) => ({ key: `liq:sim:${i}:${perp}`, value: { id: `${i}`, perp, status: 'closed', R: 1, pnl: 8 } }))] })
-  __setDb(db.client); const w = await getWatch(); assert.deepEqual(Object.keys(w), ['BTCUSDT']); assert.equal(w.BTCUSDT.tf, '5m'); assert.equal(w.BTCUSDT.minGrade, 'B')
-  await setWatch({ minGrade: 'C' }); const row = db.tables.wt_meta.find(r => r.key === 'liq:watch').value; assert.deepEqual(row.NVDAUSDT, nv); assert.equal(row.BTCUSDT.minGrade, 'C')
-  assert.equal((await listSignals(60)).length, 1); assert.equal((await signalHistory()).length, 1); assert.equal(db.tables.wt_meta.filter(r => r.key.startsWith('liq:sig')).length, 3); assert.equal((await autoHistory()).simStats.closed, 1)
-  assert.ok(inScope({ symbol: 'BTCUSDT' }) && !inScope({ symbol: 'BTCUSDT', tf: '15m' })); assert.equal(D.only, 'BTCUSDT'); await assert.rejects(preview({ symbol: 'NVDAUSDT', side: 1 }), /solo su BTC/)
+  const old = (o = {}) => { const { v, closed, ...w } = cleanWatch({ minGrade: 'C', range: true, ...o }); return w }, list = ['BTCUSDT', 'NVDAUSDT', 'PLTRUSDT'].map(symbol => ({ symbol, quotePrecision: 2, api: true }))
+  const db = fakeDb({ wt_meta: [{ key: 'pairs', value: { at: Date.now(), list } }, { key: 'liq:watch', value: { BTCUSDT: old(), PLTRUSDT: old({ alerts: false }), TSLAUSDT: old({ manual: [{ id: 'm1', type: 'level', p: 393.54 }] }) } }, mk('BTCUSDT', '5m', 1), mk('BTCUSDT', '15m', 2), mk('NVDAUSDT', '5m', 3)] })
+  __setDb(db.client); let w = await getWatch(); assert.deepEqual(Object.keys(w).sort(), [...STARTERS, 'PLTRUSDT'].sort()); assert.equal(w.TSLAUSDT.manual[0].p, 393.54); assert.equal(w.PLTRUSDT.alerts, false); assert.ok(Object.values(w).every(x => x.tf === '5m' && x.minGrade === 'B' && !x.range && !x.closed))
+  await setWatch('NVDAUSDT', null); w = await getWatch(); assert.ok(!w.NVDAUSDT, 'tolto da Lorenzo: non torna'); await setWatch('NVDAUSDT', { minGrade: 'C', closed: true }); w = await getWatch(); assert.equal(w.NVDAUSDT.minGrade, 'C'); assert.ok(w.NVDAUSDT.closed); await assert.rejects(setWatch('PIPPOUSDT', {}), /non trovato/)
+  assert.equal((await listSignals(60, 'BTCUSDT')).length, 1); assert.deepEqual((await signalHistory()).map(x => x.symbol).sort(), ['BTCUSDT', 'NVDAUSDT']); assert.ok(inScope({ symbol: 'NVDAUSDT' }) && !inScope({ symbol: 'BTCUSDT', tf: '15m' }))
+})
+await test('notifiche: di base solo A e B; azioni a borsa chiusa solo se accese; più segnali insieme in una sola', () => {
+  const w = cleanWatch(), g = (symbol, grade, o = {}) => ({ id: `${T0}:${symbol}:sweep`, symbol, tf: '5m', kind: 'sweep', side: 1, grade, at: T0, t: T0 - M5, entry: 100, stop: 99, targets: [{ p: 103, why: 'x' }], level: { name: 'minimo' }, truth: 'falsa', rr: 2, good: true, advice: 'long', reason: 'x', why: [], ...o })
+  assert.ok(wantsSignal(w, g('BTCUSDT', 'A')) && wantsSignal(w, g('BTCUSDT', 'B')) && !wantsSignal(w, g('BTCUSDT', 'C'))); assert.ok(!wantsSignal(w, g('NVDAUSDT', 'A'), true)); assert.ok(wantsSignal({ ...w, closed: true }, g('NVDAUSDT', 'A'), true))
+  const night = Date.parse('2026-12-28T03:00:00Z'), day = Date.parse('2026-12-28T15:00:00Z'); assert.ok(isShut('NVDAUSDT', night) && !isShut('NVDAUSDT', day) && !isShut('BTCUSDT', night) && !isShut('XAUUSDT', night)); assert.ok(isShut('NVDAUSDT', Date.parse('2026-12-25T15:00:00Z')))
+  assert.equal(groupSignals([], { minRR: 1.5 }).length, 0); assert.match(groupSignals([g('NVDAUSDT', 'A')], { minRR: 1.5 })[0].title, /^NVDA/)
+  const n = groupSignals([g('SOLUSDT', 'B'), g('BTCUSDT', 'A'), g('XAUUSDT', 'B')], { minRR: 1.5 }); assert.equal(n.length, 1); assert.match(n[0].title, /^3 segnali: BTC/); assert.equal(n[0].body.split('\n').length, 3); assert.equal(n[0].url, '/liquidita?s=BTCUSDT')
+  assert.deepEqual(['BTCUSDT', 'XAUUSDT', 'PAXGUSDT', 'NVDAUSDT', 'SAMSUNGUSDT', 'CLUSDT'].map(groupOf), ['crypto', 'oro', 'oro', 'azioni', 'azioni', 'altro'])
 })
 await test('profitto della posizione: long e short, commissioni comprese', () => { assert.ok(Math.abs(upnlOf({ side: 1, entry: 100, qty: 2 }, 101) - (2 - 2 * 201 * 0.0006)) < 1e-9); assert.ok(upnlOf({ side: -1, entry: 100, qty: 2 }, 101) < -2); assert.equal(upnlOf({ side: 1, entry: 100, qty: 2 }, null), null) })
 for (const [s, x] of results) console.log(`${s.padEnd(7)} ${x}`)

@@ -32,7 +32,7 @@ async function setup(price = () => PX) {
       for (let t = Math.floor(end / M1) * M1 - (end === clock ? M1 : 0), n = 0; n < +q.get('limit'); t -= M1, n++) out.push(bar(t))
       return ok(out.map(b => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c, baseVol: 1 })))
     }
-    if (x.pathname.endsWith('/market/depth')) return ok({ asks: [[String(priceAt(clock)), '1']], bids: [[String(priceAt(clock)), '1']] })
+    if (x.pathname.endsWith('/market/depth')) return ok({ asks: [[String(priceAt(clock) * 1.0001), '1']], bids: [[String(priceAt(clock) * 0.9999), '1']] })
     if (x.pathname.endsWith('/get_funding_rate_history')) return ok(funding.filter(f => f.fundingTime <= clock))
     if (x.pathname.endsWith('/get_position_tiers')) return ok([{ startValue: 0, endValue: 1e5, leverage: 200, maintenanceMarginRate: 0.003 }])
     throw new Error('richiesta inattesa ' + x.pathname)
@@ -42,12 +42,12 @@ async function setup(price = () => PX) {
 }
 // una chiamata del controllo dopo l'altra: quella di prima ha finito e lascia il turno
 const runPaper = async o => { const l = db.tables.wt_meta.find(r => r.key === 'liq:pv:follow'); if (l) l.value = { ...l.value, on: 0 }; return runLoop(o) }
-const acc = () => db.tables.wt_meta.find(r => r.key === 'liq:pv:acc').value
+const acc = () => { const a = db.tables.wt_meta.find(r => r.key === 'liq:pv:acc').value; return { ...a, pos: a.ps[0] || null } } // qui una posizione sola; più insieme in liquidity-titles.test.mjs
 const rows = () => db.tables.wt_meta.filter(r => r.key.startsWith('liq:pv:tr:')).map(r => r.value)
 const sec = s => T0 + s * 1000
 // prezzo che passa per i punti [secondo, spostamento % a favore del lato]
 const path = (side, pts) => t => { const s = (t - T0) / 1000; let i = pts.findIndex(p => p[0] >= s); if (i < 0) return PX * (1 + side * pts.at(-1)[1] / 100); if (!i) return PX * (1 + side * pts[0][1] / 100); const [a, x] = pts[i - 1], [b, y] = pts[i]; return PX * (1 + side * (x + (y - x) * (s - a) / (b - a)) / 100) }
-const open = (side = 1, o = {}) => openPaper({ side, leverage: 10, margin: 200, ...o }).then(r => r.pos)
+const open = (side = 1, o = {}) => openPaper({ symbol: 'BTCUSDT', side, leverage: 10, margin: 200, ...o }).then(r => r.pos)
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, `${a} ≠ ${b}`)
 
 for (const side of [1, -1]) {
@@ -60,20 +60,20 @@ for (const side of [1, -1]) {
   await test(`${L}: supera il pareggio e torna: esce in pareggio, circa zero, non in perdita; avvisi con PROVA nel titolo`, async () => {
     await setup(path(side, [[0, 0], [30, 0.3], [90, -1]])); await open(side)
     const r = await runPaper({ maxMs: 200000 }), c = rows()[0]
-    assert.equal(r.end, 'nessuna posizione'); assert.ok(['pareggio', 'seguito'].includes(c.how), c.how); assert.ok(c.pnl > -0.1 && c.pnl < c.risk * 0.3, c.pnl); assert.ok(c.be)
+    assert.equal(r.end, 'nessuna posizione'); assert.ok(['pareggio', 'seguito'].includes(c.how), c.how); assert.ok(c.pnl > -0.5 && c.pnl < c.risk * 0.3, c.pnl); assert.ok(c.be)
     assert.equal(notes.length, 2); assert.ok(notes.every(n => n.title.startsWith('PROVA')), JSON.stringify(notes)); assert.match(notes[0].title, /pareggio protetto/); assert.match(notes[1].title, /chiuso/)
     near(acc().net, c.pnl); assert.equal(acc().pos, null)
   })
   await test(`${L}: va subito contro: stop pieno, perdita di 1R`, async () => {
     await setup(path(side, [[0, 0], [60, -1]])); await open(side); await runPaper({ maxMs: 200000 })
-    const c = rows()[0]; assert.equal(c.how, 'stop'); near(c.R, -1, 0.001); assert.equal(c.be, false); near(c.cash, c.fees * 0.3); assert.equal(notes.length, 1)
+    const c = rows()[0]; assert.equal(c.how, 'stop'); near(c.R, -1, 0.06); assert.ok(c.R <= -1 + 1e-6, 'mai meglio dello stop'); assert.equal(c.be, false); near(c.cash, c.fees * 0.3); assert.equal(notes.length, 1)
   })
   await test(`${L}: segue il guadagno, mai indietro, e chiude in utile`, async () => {
     await setup(path(side, [[0, 0], [120, 2], [150, 1.85], [180, 2.4], [240, 0]])); const t0 = await open(side), stops = [t0.stop]
     const sleep = P.sleep; P.sleep = async ms => { await sleep(ms); if (acc().pos) stops.push(acc().pos.stop) }
     await runPaper({ maxMs: 400000 }); const c = rows()[0]
     assert.ok(stops.every((s, i) => !i || side * (s - stops[i - 1]) >= 0)); assert.equal(c.how, 'seguito'); assert.ok(c.R > 3, c.R)
-    near(c.exit, PX * (1 + side * 0.024) * (1 - side * 0.002) * (1 - side * 0.0001), 3); near(c.maxP, PX * (1 + side * 0.024), 1); assert.ok(c.maxGain > c.pnl)
+    near(c.exit, PX * (1 + side * 0.024) * (1 - side * 0.002) * (1 - side * 0.0001), 25); near(c.maxP, PX * (1 + side * 0.024), 1); assert.ok(c.maxGain > c.pnl)
   })
 }
 await test('tocco dello stop tra due letture: il minimo nuovo della candela lo fa scattare anche se il prezzo è già tornato su', async () => {
@@ -118,7 +118,7 @@ await test('chiusura a mano: prezzo di adesso, risultato nel conto; poi dice com
   clock = sec(600); await paperGhosts(); const g = rows()[0]; assert.equal(g.gh, 'done'); assert.equal(g.ghost.end.how, 'seguito'); assert.ok(g.ghost.end.R > g.R)
   near(acc().net, r.closed.pnl); const s = paperStats((await paperTrades()).trades); assert.equal(s.ghost.n, 1); near(s.ghost.stop, g.ghost.end.pnl)
 })
-await test('una posizione alla volta: il doppio tocco non apre due volte', async () => {
+await test('una posizione per titolo: il doppio tocco non apre due volte', async () => {
   await setup(); const r = await Promise.allSettled([open(1), open(-1), open(1)]); assert.equal(r.filter(x => x.status === 'fulfilled').length, 1); assert.match(r.find(x => x.reason).reason.message, /già una posizione/); assert.equal(acc().pos.side, r.findIndex(x => x.status === 'fulfilled') === 1 ? -1 : 1)
 })
 await test('app chiusa: il controllo va da solo, chiamata dopo chiamata, senza buchi e uno solo alla volta', async () => {
@@ -152,12 +152,12 @@ await test('funding: tariffa e orario veri; il long paga, lo short incassa, una 
   }
 })
 await test('numeri prima di entrare: margine consigliato per lo 0,4%, blocchi, saldo', async () => {
-  await setup(); const p = await paperPlan(), m = { ...p, stop: p.stops[1].stop }, q = paperQuote({ side: 1, lev: 7 }, m)
+  await setup(); const p = await paperPlan('BTCUSDT'), m = { ...p, stop: p.stops[1].stop }, q = paperQuote({ side: 1, lev: 7 }, m)
   assert.equal(p.balance, PAPER_START); near(q.loss, 8, 0.1); near(q.lossPct, 0.4, 0.005); assert.equal(q.blocks.length, 0)
   near(paperQuote({ side: 1, lev: 7, margin: q.advice }, m).loss, q.loss)
   assert.match(paperQuote({ side: 1, lev: 7, margin: 5000 }, m).blocks.join(), /saldo/); assert.match(paperQuote({ side: 1, lev: 7, margin: 0.01 }, m).blocks.join(), /minimo/); assert.match(paperQuote({ side: 1, lev: 300, margin: 10 }, m).blocks.join(), /massimo/)
   assert.ok(paperQuote({ side: 1, lev: 7, margin: q.advice * 2 }, m).over); await assert.rejects(open(1, { margin: 5000 }), /saldo/); assert.equal(acc().pos, null)
-  assert.equal((await openPaper({ side: 1, seen: PX * 0.99 })).changed, true); assert.equal(acc().pos, null)
+  assert.equal((await openPaper({ symbol: 'BTCUSDT', side: 1, seen: PX * 0.99 })).changed, true); assert.equal(acc().pos, null)
 })
 await test('da un segnale: stop del segnale e segno nello storico; dal lato opposto è un\'idea mia', async () => {
   const sg = { id: 'S1', symbol: 'BTCUSDT', tf: '5m', side: 1, kind: 'sweep', grade: 'A', at: T0 - 60000, t: T0 - 360000, entry: PX, stop: PX * 0.996, targets: [{ p: PX * 1.01 }], outcome: null }
@@ -193,7 +193,7 @@ await test('NESSUN ORDINE VERO: un giro completo con chiavi e LIVE_TRADING acces
   assert.ok(db.tables.wt_meta.every(r => r.key === 'pairs' || r.key.startsWith('liq:pv:')), 'scrive solo le sue righe: ' + db.tables.wt_meta.map(r => r.key))
 })
 await test('NESSUN ORDINE VERO: il codice della Prova non raggiunge le funzioni che inviano ordini', () => {
-  const PUBLIC = ['klines', 'bookPrice', 'positionTiers', 'fundingHistory', 'tradingPairs'], root = new URL('../', import.meta.url), seen = new Set()
+  const PUBLIC = ['klines', 'bookNow', 'tickers', 'positionTiers', 'fundingHistory', 'tradingPairs'], root = new URL('../', import.meta.url), seen = new Set()
   const walk = url => {
     if (seen.has(url.href) || !existsSync(url)) return
     seen.add(url.href); const s = readFileSync(url, 'utf8')

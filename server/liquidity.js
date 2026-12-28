@@ -1,10 +1,10 @@
-// Sezione Liquidità lato server (solo BTC a 5 minuti, contesto a 1 e 4 ore): sorveglianza, storico dei segnali, notifiche e dati della pagina.
+// Sezione Liquidità lato server (tutti i titoli di Bitunix, solo a 5 minuti, contesto a 1 e 4 ore): sorveglianza, storico dei segnali, notifiche e dati della pagina.
 // Regole in docs/liquidita.md. Tutto in wt_meta con prefisso `liq:` (nessuna tabella nuova):
-//  liq:watch { BTCUSDT: regole } (le righe di altri titoli restano salvate, ma non si leggono) · liq:state:<titolo> stato del motore · liq:sig:<ora>:<titolo>:<tipo> storico dei segnali ·
+//  liq:watch { TITOLO: regole } titoli seguiti · liq:list { v, at } elenco consigliato già aggiunto (una volta sola) · liq:state:<titolo> stato del motore · liq:sig:<ora>:<titolo>:<tipo> storico dei segnali ·
 //  liq:devices iscritti di prima (ora tutti in wt_subs, server/push.js) · liq:settings · liq:tr:* e liq:pos (server/liquidity-orders.js).
 // Apertura USA ha la precedenza: questo giro parte dalla rotta del controllo ogni minuto ma fuori dal suo blocco, dopo di lui
 // negli orari di borsa; tra le 9:25 e le 10:05 di New York fa al massimo una richiesta di dati al secondo.
-import { klines, allTickers, tickers } from './bitunix.js'
+import { klines, allTickers, market24, bookNow } from './bitunix.js'
 import { db, q, getMeta, setMeta } from './db.js'
 import { notifyAll } from './push.js'
 import { asLiq, usaBusy, cleanSlots } from './rate.js'
@@ -15,10 +15,13 @@ import { P as PV, paperGhosts, rulePaper } from './liquidity-paper.js'
 import { nyInfo } from './session.js'
 import { ASSET_MAP } from '../shared/assets.js'
 import { isTradingDay } from '../shared/opening.js'
-import { advance, atrOf, cleanWatch, cleanLiqSettings, followOutcome, settleSignal, wantsSignal, cashbackR, exitOf, rangeInfo, inScope, LIQ_PERP, LIQ_TF, TF_MS, KINDS, ADVICE, WATCH_DEFAULTS } from '../shared/liquidity.js'
+import { STARTERS, GROUPS, groupOf, nameOf, isShut, isUsa } from '../shared/titles.js'
+import { getPairs } from './pairs.js'
+import { advance, atrOf, cleanWatch, cleanLiqSettings, followOutcome, settleSignal, wantsSignal, cashbackR, exitOf, rangeInfo, inScope, LIQ_TF, TF_MS, KINDS, ADVICE, WATCH_DEFAULTS } from '../shared/liquidity.js'
 import { D as O, guard, tradesView, ruleTrades, getLiqSettings, apiBlocked, ordersAllowed, exitSlip, LiqError } from './liquidity-orders.js'
 
-const WATCH = 'liq:watch', STATE = 'liq:state:', SIG = 'liq:sig:', LOCK = 'liq:lock'
+export const MAX_WATCH = 40
+const WATCH = 'liq:watch', LIST = 'liq:list', STATE = 'liq:state:', SIG = 'liq:sig:', LOCK = 'liq:lock'
 const BARS = 400
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const short = p => p.replace(/USDT$/, '')
@@ -27,7 +30,15 @@ export const openingNow = (i = nyInfo()) => isTradingDay(i.date, i.isWeekday) &&
 // orari in cui il controllo ogni minuto lavora per la strategia: Liquidità parte dopo di lui (altrimenti insieme)
 export const strategyHours = (i = nyInfo()) => i.isWeekday && i.minutes >= 470 && i.minutes < 995
 
-export const getWatch = async () => ({ [LIQ_PERP]: cleanWatch({}, (await getMeta(WATCH))?.[LIQ_PERP]) })
+// Titoli seguiti. La prima volta si aggiungono quelli consigliati ai titoli che c'erano già; poi l'elenco lo cambia solo Lorenzo
+export async function getWatch() {
+  const [rows, list] = await Promise.all([getMeta(WATCH), getMeta(LIST)]), all = Object.fromEntries(Object.entries(rows || {}).map(([k, w]) => [k, cleanWatch({}, w)]))
+  if (list) return all
+  const seeded = { ...Object.fromEntries(STARTERS.map(k => [k, all[k] || cleanWatch()])), ...all }
+  await setMeta(WATCH, seeded)
+  await setMeta(LIST, { v: 1, at: Date.now() })
+  return seeded
+}
 
 // ---------- Candele (tenute in memoria: si scarica solo quello che manca) ----------
 const mem = new Map()
@@ -59,6 +70,9 @@ async function load(perp, tf) {
   const [bars, b1h, b4h] = [await closedBars(perp, tf, BARS), await closedBars(perp, '1h', 200), await closedBars(perp, '4h', 200)]
   return { bars, b1h, b4h }
 }
+// prezzi e scambi di tutti i titoli: una richiesta, riusata per un paio di secondi
+let market = { at: 0, v: {} }
+async function markets() { if (Date.now() - market.at > 2500) market = { v: await market24(), at: Date.now() }; return market.v }
 const near = (zones, price, n = 6) => [1, -1].flatMap(s => zones.filter(z => z.side === s).sort((a, b) => Math.abs(a.lo - price) - Math.abs(b.lo - price)).slice(0, n))
 
 async function outcomes(ids, bars, tf) {
@@ -123,11 +137,11 @@ export function signalPayload(sg, { minRR, blocked = null }) {
     title: `${short(sg.symbol)} · ${ADVICE[sg.advice]} · voto ${sg.grade}`,
     body: `${K.label} ${side}: ${K.what} (${sg.level.name}, ${px((sg.level.lo + sg.level.hi) / 2)}). Mossa ${sg.truth === 'falsa' ? 'FALSA, rientrata' : 'VERA, accettata'}.\n`
       + `Entrata ${px(sg.entry)} · stop ${px(sg.stop)} · target ${px(sg.targets[0].p)}${sg.targets[0].est ? ' (stima)' : ''} · ${rr}.\nPerché: ${sg.reason}.${sg.note ? ` ${sg.note}` : ''}${blocked ? ' Solo avviso: Bitunix non permette ordini via API.' : ''}`,
-    url: `/liquidita?sig=${encodeURIComponent(sg.id)}`, tag: `liq-${sg.symbol}-${sg.at}`, actions: [{ action: 'guide', title: 'Cos\'è?' }], guide: guide(sg.kind),
+    url: `/liquidita?s=${sg.symbol}&sig=${encodeURIComponent(sg.id)}`, tag: `liq-${sg.symbol}-${sg.at}`, actions: [{ action: 'guide', title: 'Cos\'è?' }], guide: guide(sg.kind),
   }
 }
 export function infoPayload(perp, x, tf) {
-  const at = x.t + TF_MS[tf], url = `/liquidita?t=${x.t}`, actions = [{ action: 'guide', title: 'Cos\'è?' }]
+  const at = x.t + TF_MS[tf], url = `/liquidita?s=${perp}&t=${x.t}`, actions = [{ action: 'guide', title: 'Cos\'è?' }]
   if (x.type === 'range') {
     const r = x.range, i = rangeInfo(r)
     return { title: `${short(perp)}: range riconosciuto`, body: `Bordo basso ${px(r.bot.lo)}–${px(r.bot.hi)}, bordo alto ${px(r.top.lo)}–${px(r.top.hi)} · alto ${i.pct.toFixed(2)}%${i.narrow ? ' · STRETTO rispetto ai costi' : ''}. Lo seguo: ti avviso quando la mossa è fatta.`, url, tag: `liqr-${perp}-${at}`, actions, guide: guide('range') }
@@ -135,8 +149,16 @@ export function infoPayload(perp, x, tf) {
   if (x.type === 'sweep') return { title: `${short(perp)}: sweep in corso, aspetto la conferma`, body: `Bucato ${x.level.name} (${px(x.level.lo)}). Non è un'entrata: decide la candela dopo.`, url, tag: `liqs-${perp}`, actions, guide: guide('sweep') }
   return { title: `${short(perp)}: setup annullato`, body: `${x.level.name} (${px(x.level.lo)}): ${x.why}.`, url, tag: `liqs-${perp}`, actions, guide: guide('sweep') }
 }
+// Più avvisi dello stesso minuto: una notifica sola con l'elenco. list = [{ sg }] segnali o [{ perp, pay }] altri eventi
+export function groupSignals(list, { minRR, blocked = {} }) {
+  if (!list.length) return []
+  if (list.length === 1) return [signalPayload(list[0], { minRR, blocked: blocked[list[0].symbol] })]
+  const l = [...list].sort((a, b) => a.grade.localeCompare(b.grade) || b.rr - a.rr), names = [...new Set(l.map(g => short(g.symbol)))]
+  return [{ title: `${l.length} segnali: ${names.slice(0, 6).join(', ')}${names.length > 6 ? '…' : ''}`, body: l.map(g => `${short(g.symbol)} ${g.side > 0 ? 'LONG' : 'SHORT'}, voto ${g.grade}: ${KINDS[g.kind].label}, ${g.good ? `R:R ${g.rr.toFixed(1)}` : 'poco conveniente'}`).join('\n'), url: `/liquidita?s=${l[0].symbol}`, tag: `liq-${Math.max(...l.map(g => g.at))}` }]
+}
+export const groupInfos = l => (l.length < 2 ? l : [{ title: `Liquidità: ${l.length} aggiornamenti`, body: l.map(x => x.title).join('\n'), url: '/liquidita', tag: l[0].tag }])
 export const pushAll = notifyAll // stessi dispositivi delle operazioni; non lancia mai errori
-O.notify = p => pushAll([{ ...p, url: '/liquidita' }]).catch(() => {})
+O.notify = p => pushAll([{ ...p, url: p.perp ? `/liquidita?s=${p.perp}` : '/liquidita' }]).catch(() => {})
 O.context = async perp => {
   const w = (await getWatch())[perp]
   const c = await compute(perp, LIQ_TF, w)
@@ -156,7 +178,7 @@ F.atr = async perp => {
 
 O.atr = p => F.atr(p)
 // La Prova (conto finto) riusa zone, ATR, slittamento misurato e notifiche; non conosce nessuna funzione che invia ordini
-Object.assign(PV, { context: O.context, atr: p => F.atr(p), slip: () => exitSlip(), notify: p => pushAll([{ ...p, url: '/liquidita?tab=prova' }]) })
+Object.assign(PV, { context: O.context, atr: p => F.atr(p), slip: () => exitSlip(), notify: p => pushAll([{ ...p, url: `/liquidita?tab=prova${p.perp ? `&s=${p.perp}` : ''}` }]) })
 
 // ---------- Giro ogni minuto ----------
 export const runLiquidity = opt => asLiq('candele', () => cycle(opt))
@@ -178,7 +200,7 @@ async function cycle({ budgetMs = 45000 } = {}) {
       // candela che non arriva (titolo senza scambi): tre tentativi, poi si aspetta la prossima
       return !(st && Date.now() - (want + ms) > 3 * 60000 && st.at > want + ms + 2 * 60000)
     }).sort(([a], [b]) => (states[a]?.at || 0) - (states[b]?.at || 0))
-    const queue = [...due]
+    const queue = [...due], news = [], infos = []
     const worker = async () => {
       while (queue.length && Date.now() - t0 < budgetMs) {
         const [perp, w] = queue.shift()
@@ -186,15 +208,15 @@ async function cycle({ budgetMs = 45000 } = {}) {
           const r = await refresh(perp, w, { minRR: s.minRR })
           out.done++; out.signals += r.fresh.length
           // automatico: prima degli avvisi, che non lo devono far aspettare
-          for (const x of r.fresh) try { const a = await asLiq('pos', () => autoSignal(x)); if (a) (out.auto ||= []).push(`${short(perp)} ${a.result}${a.why ? `: ${a.why}` : ''}`) } catch (e) { out.errors.push(`automatico ${perp}: ${e.message}`) }
+          for (const x of r.fresh) try { const a = await asLiq('pos', () => autoSignal(x, { shut: isShut(perp, x.at) && !w.closed })); if (a) (out.auto ||= []).push(`${short(perp)} ${a.result}${a.why ? `: ${a.why}` : ''}`) } catch (e) { out.errors.push(`automatico ${perp}: ${e.message}`) }
           const ok = t => Date.now() - (t + TF_MS[w.tf]) < 6 * 60000 // niente avvisi vecchi dopo un'interruzione
-          const pay = r.fresh.filter(x => wantsSignal(w, x) && ok(x.t)).map(x => signalPayload(x, { minRR: s.minRR, blocked: blocked[perp] }))
-          if (w.alerts) for (const x of r.infos) if (ok(x.t) && ((x.type === 'range' && w.range) || (x.type === 'sweep' && w.sweep) || (x.type === 'annullato' && w.cancel))) pay.push(infoPayload(perp, x, w.tf))
-          await pushAll(pay)
+          news.push(...r.fresh.filter(x => wantsSignal(w, x, isShut(perp, x.at)) && ok(x.t)))
+          if (w.alerts && (w.closed || !isShut(perp))) for (const x of r.infos) if (ok(x.t) && ((x.type === 'range' && w.range) || (x.type === 'sweep' && w.sweep) || (x.type === 'annullato' && w.cancel))) infos.push(infoPayload(perp, x, w.tf))
         } catch (e) { out.errors.push(`${perp}: ${e.message}`); await getMeta(STATE + perp).then(x => setMeta(STATE + perp, { ...(x || {}), at: Date.now(), err: e.message })).catch(() => {}) } // stato riletto: quello di inizio giro può essere già superato
       }
     }
     await Promise.all([worker(), worker(), worker()])
+    await pushAll([...groupSignals(news, { minRR: s.minRR, blocked }), ...groupInfos(infos)])
     out.left = queue.length
     try { out.settled = await settleByPrice(watch) } catch (e) { out.errors.push(`esiti: ${e.message}`) }
     try { const a = await autoTick(); if (a.errors) out.errors.push(...a.errors) } catch (e) { out.errors.push(`automatico: ${e.message}`) }
@@ -221,25 +243,36 @@ async function allStates() {
 
 // ---------- Pagina ----------
 export async function liqView() {
-  const [auto, follow, watch, states, s, blocked, prices, last] = await Promise.all([
-    getAuto(), followState(), getWatch(), getMeta(STATE + LIQ_PERP), getLiqSettings(), apiBlocked(), allTickers().catch(() => ({})), getMeta('liq:last'),
+  const [auto, follow, watch, states, s, blocked, m, last] = await Promise.all([
+    getAuto(), followState(), getWatch(), allStates(), getLiqSettings(), apiBlocked(), markets().catch(() => ({})), getMeta('liq:last'),
   ])
-  const st = states, w = watch[LIQ_PERP], price = prices[LIQ_PERP] ?? st?.price ?? null, move = st?.eng?.tf === LIQ_TF ? st.eng.last || null : null
-  // l'ultima mossa è ancora valida? (segnale ancora aperto, o visto prima di sorvegliare e non ancora finito)
-  if (move?.type === 'segnale') {
-    const w0 = (st.warm || []).find(x => x.t === move.t && x.kind === move.kind)
-    move.done = w0 ? !!settleSignal(w0, { price }).outcome : !(st.open || []).includes(`${move.t + TF_MS[LIQ_TF]}:${LIQ_PERP}:${move.kind}`)
-  }
-  return {
-    btc: { symbol: LIQ_PERP, watch: w, price, zones: st?.zones || [], ranges: st?.ranges || [], pend: (st?.eng?.pend || []).map(p => ({ type: p.type, side: p.zone.side, name: p.zone.names[0] })), last: move, at: st?.at || null, lastT: st?.eng?.lastT || null, err: st?.err || null, blocked: blocked[LIQ_PERP] || null },
-    auto, settings: s, trades: await tradesView(prices), last, follow: follow?.on ? { ok: follow.ok, fresh: Date.now() - follow.at < STALE } : null, allowed: ordersAllowed(), slow: openingNow(), at: Date.now(),
-  }
+  const prices = Object.fromEntries(Object.entries(m).map(([k, x]) => [k, x.p]))
+  const list = Object.entries(watch).map(([symbol, w]) => {
+    const st = states[symbol], price = prices[symbol] ?? st?.price ?? null, move = st?.eng?.tf === LIQ_TF ? st.eng.last || null : null
+    // l'ultima mossa è ancora valida? (segnale ancora aperto, o visto prima di sorvegliare e non ancora finito)
+    if (move?.type === 'segnale') {
+      const w0 = (st.warm || []).find(x => x.t === move.t && x.kind === move.kind)
+      move.done = w0 ? !!settleSignal(w0, { price }).outcome : !(st.open || []).includes(`${move.t + TF_MS[LIQ_TF]}:${symbol}:${move.kind}`)
+    }
+    return { symbol, name: nameOf(symbol), group: groupOf(symbol), vol: m[symbol]?.vol ?? null, watch: w, price, act: (st?.open || []).length + (st?.warm || []).filter(x => !settleSignal(x, { price }).outcome).length, last: move, at: st?.at || null, err: st?.err || null, blocked: blocked[symbol] || null, usa: isUsa(symbol), shut: isShut(symbol) }
+  })
+  return { list, max: MAX_WATCH, auto, settings: s, trades: await tradesView(prices), last, follow: follow?.on ? { ok: follow.ok, fresh: Date.now() - follow.at < STALE } : null, allowed: ordersAllowed(), slow: openingNow(), at: Date.now() }
+}
+// Tutti i titoli di Bitunix, dal più scambiato: per la ricerca. [titolo, nome, gruppo, scambi di 24 ore, ordini via API]
+export async function liqTitles() {
+  const [pairs, blocked, m] = await Promise.all([getPairs(), apiBlocked(), markets().catch(() => ({}))])
+  return { groups: GROUPS, starters: STARTERS, titles: pairs.filter(p => /^[A-Z0-9]+USDT$/.test(p.symbol)).map(p => [p.symbol, nameOf(p.symbol), groupOf(p.symbol), Math.round(m[p.symbol]?.vol || 0), blocked[p.symbol] ? 0 : 1]).sort((a, b) => b[3] - a[3]) }
+}
+async function known(perp) {
+  if (!/^[A-Z0-9]{2,24}$/.test(perp || '') || !(await getPairs()).some(p => p.symbol === perp)) throw new LiqError('Titolo non trovato su Bitunix', 404)
+  return perp
 }
 // Prezzo di adesso: lo legge la pagina solo mentre il flusso in tempo reale è interrotto (Bitunix non risponde ai browser)
-export async function liqPrice() {
-  const x = (await asLiq('candele', () => tickers([LIQ_PERP])))[LIQ_PERP], price = x?.last || x?.mark
-  if (!(price > 0)) throw new LiqError('Prezzo non disponibile su Bitunix', 502)
-  return { price, at: Date.now() }
+export async function liqPrice(perp) {
+  await known(perp)
+  const x = await asLiq('candele', () => bookNow(perp))
+  if (!x) throw new LiqError('Prezzo non disponibile su Bitunix', 502)
+  return { price: x.p, a: x.a[0][0], b: x.b[0][0], at: Date.now() }
 }
 // Situazione aggiornata di un titolo senza salvare niente (grafico e calcolo di stop e target)
 async function compute(perp, tf, w) {
@@ -247,10 +280,11 @@ async function compute(perp, tf, w) {
   const r = advance(row?.eng?.tf === tf ? row.eng : null, d.bars, { ...d, stock: isStock(perp), manual: w?.manual || [], minRR: s.minRR, tf })
   return { ...r, bars: d.bars, row }
 }
-export async function liqChart(sigId = null) {
-  const perp = LIQ_PERP, tf = LIQ_TF, w = (await getWatch())[perp]
-  const [c, saved, blocked, tick] = await Promise.all([compute(perp, tf, w), listSignals(60), apiBlocked(), allTickers().catch(() => ({}))])
-  if (c.bars.length < 80) throw new LiqError('Poche candele disponibili su Bitunix')
+export async function liqChart(symbol, sigId = null) {
+  // un segnale porta sempre al suo titolo
+  const perp = await known(sigId ? String(sigId).split(':')[1] : symbol), tf = LIQ_TF, w = (await getWatch())[perp] || null
+  const [c, saved, blocked, tick] = await Promise.all([compute(perp, tf, w), listSignals(60, perp), apiBlocked(), markets().then(m => Object.fromEntries(Object.entries(m).map(([k, x]) => [k, x.p]))).catch(() => ({}))])
+  if (c.bars.length < 80) throw new LiqError('Bitunix ha ancora poche candele per questo titolo: serve qualche ora di scambi in più')
   let focus = sigId ? saved.find(x => x.id === sigId) || await getMeta(SIG + sigId) : null
   const live = await liveBar(perp, tf, c.bars.at(-1).t), price = tick[perp] ?? live?.c ?? c.bars.at(-1).c, warm0 = [...(c.row?.eng?.tf === tf ? c.row?.warm || [] : []), ...c.signals].filter(x => x.warm)
   // finito = stop o target toccati (candele chiuse, candela in corso o prezzo attuale) oppure scaduto; l'esito si salva subito
@@ -264,21 +298,20 @@ export async function liqChart(sigId = null) {
   for (const g of [...signals, ...(focus ? [focus] : [])]) { g.x = xs[g.id] || null; g.cb = cashbackR(g) }
   if (focus) focus = signals.find(x => x.id === focus.id) || (inScope(focus) ? await settle(focus) : null)
   return {
-    symbol: perp, tf, watch: w, defaults: WATCH_DEFAULTS, price, bars: c.bars, live, atr: c.atr, zones: near(c.zones, price, 8), ranges: c.ranges, past: c.state.past,
+    symbol: perp, name: nameOf(perp), group: groupOf(perp), usa: isUsa(perp), shut: isShut(perp), vol: market.v[perp]?.vol ?? null, tf, watch: w, defaults: WATCH_DEFAULTS, price, bars: c.bars, live, atr: c.atr, zones: near(c.zones, price, 8), ranges: c.ranges, past: c.state.past,
     pend: c.state.pend.map(p => ({ type: p.type, side: p.zone.side, name: p.zone.names[0], x: p.x, t: p.first.t })), signals, warm, focus, blocked: blocked[perp] || null, at: Date.now(),
   }
 }
-const MINE = `${SIG}%:${LIQ_PERP}:%`
-export async function listSignals(limit) {
-  return (await q(db().from('wt_meta').select('value').like('key', MINE).order('key', { ascending: false }).limit(limit))).map(r => r.value).filter(inScope)
+export async function listSignals(limit, perp) {
+  return (await q(db().from('wt_meta').select('value').like('key', `${SIG}%:${perp}:%`).order('key', { ascending: false }).limit(limit))).map(r => r.value).filter(inScope)
 }
-// Storico di BTC a 5 minuti in forma leggera per elenco e statistiche (fino a 5000 segnali, i più recenti)
+// Storico di tutti i titoli a 5 minuti in forma leggera per elenco e statistiche (fino a 5000 segnali, i più recenti)
 const LIGHT = ['id', 'symbol', 'kind', 'side', 'grade', 'at', 'tf', 'rr', 'outcome', 'R', 'advice', 'good', 'truth']
 const FOLLOW = ['t', 'entry', 'stop', 'targets', 'checkedT'] // servono solo a capire se un segnale aperto è già finito
 export async function signalHistory() {
   const out = [], cols = ['key', ...[...LIGHT, ...FOLLOW].map(k => `${k}:value->${k}`)].join(', ')
   for (let i = 0; i < 5; i++) {
-    const page = c => db().from('wt_meta').select(c).like('key', MINE).order('key', { ascending: false }).range(i * 1000, i * 1000 + 999)
+    const page = c => db().from('wt_meta').select(c).like('key', `${SIG}%`).order('key', { ascending: false }).range(i * 1000, i * 1000 + 999)
     const r = await page(cols)
     // se la lettura dei soli campi non riesce si leggono le righe intere
     const rows = r.error ? (await q(page('key, value'))).map(x => Object.fromEntries([...LIGHT, ...FOLLOW].map(k => [k, x.value?.[k] ?? null]))) : r.data
@@ -291,11 +324,17 @@ export async function signalHistory() {
     return { ...Object.fromEntries(LIGHT.map(k => [k, y[k] ?? null])), x: xs[x.id] || null, cb: cashbackR(x) }
   })
 }
-// Regole degli avvisi e disegni di BTC. Le righe degli altri titoli restano come sono.
-export async function setWatch(watch) {
-  const w = cleanWatch(watch || {}, (await getWatch())[LIQ_PERP])
-  await setMeta(WATCH, { ...((await getMeta(WATCH)) || {}), [LIQ_PERP]: w })
-  return { watch: w }
+// Segui un titolo, cambia i suoi avvisi o disegni, oppure smetti di seguirlo (watch: null)
+export async function setWatch(perp, watch) {
+  await known(perp)
+  const all = await getWatch()
+  if (watch === null) delete all[perp]
+  else {
+    if (!all[perp] && Object.keys(all).length >= MAX_WATCH) throw new LiqError(`Puoi seguire al massimo ${MAX_WATCH} titoli`)
+    all[perp] = cleanWatch(watch || {}, all[perp])
+  }
+  await setMeta(WATCH, all)
+  return { watch: all[perp] || null }
 }
 // valori dell'uscita salvati, applicati anche alle posizioni aperte (Reale e Prova): solo se Lorenzo lo conferma in Regole
 export async function applyExit() {

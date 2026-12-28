@@ -23,7 +23,7 @@ import { adapter, adapterOf } from '../server/exchanges/index.js'
 import { EX_LIST, DEFAULT_EX, ACCOUNT_KEYS, isEx, liveKey, kindOf, exOf, isAccount, acctName, exName, exSuffix, prepDay } from '../shared/venues.js'
 import { skipKey, brakeKey } from '../server/strategy.js'
 import { cmpKey } from '../server/compare.js'
-import { runLiquidity, strategyHours, liqView, liqChart, liqPrice, signalHistory, setWatch, applyExit, saveLiqSettings } from '../server/liquidity.js'
+import { runLiquidity, strategyHours, liqView, liqChart, liqTitles, liqPrice, signalHistory, setWatch, applyExit, saveLiqSettings } from '../server/liquidity.js'
 import { runPaper, paperView, paperPlan, paperTrades, openPaper, movePaper, checkPaper, autoPaper, closePaper, resetPaper } from '../server/liquidity-paper.js'
 import { preview, openTrade, closeTrade, moveTrade, setHand } from '../server/liquidity-orders.js'
 import { runFollow } from '../server/liquidity-follow.js'
@@ -308,17 +308,19 @@ const followProva = opt => waitUntil(runPaper(opt).catch(e => console.error('pro
 liqAuto.opened = () => followLiq({ wait: true })
 
 async function liqRoute(m, path, body, url) {
+  const sym = String(body.symbol || url.searchParams.get('symbol') || '').toUpperCase()
   if (m === 'GET') {
     if (path === '/liq/view') { const v = await liqView(); if (v.follow && !v.follow.fresh) followLiq(); return v }
-    if (path === '/liq/chart') return liqChart(url.searchParams.get('sig'))
-    if (path === '/liq/price') return liqPrice()
+    if (path === '/liq/chart') return liqChart(sym, url.searchParams.get('sig'))
+    if (path === '/liq/titles') return liqTitles()
+    if (path === '/liq/price') return liqPrice(sym)
     if (path === '/liq/signals') { const [signals, auto] = await Promise.all([signalHistory(), autoHistory()]); return { signals, auto } }
     if (path === '/liq/auto') return autoInfo()
     if (path === '/liq/prova') { const v = await paperView(); if (!v.fresh) followProva(); return v }
-    if (path === '/liq/prova/plan') return paperPlan(url.searchParams.get('sig'))
+    if (path === '/liq/prova/plan') return paperPlan(sym, url.searchParams.get('sig'))
     if (path === '/liq/prova/trades') return paperTrades(url.searchParams.get('run'))
   } else if (m === 'POST') {
-    if (path === '/liq/watch') return setWatch(body.watch)
+    if (path === '/liq/watch') return setWatch(sym, body.watch === null ? null : body.watch || {})
     if (path === '/liq/settings') return { settings: await saveLiqSettings(body.settings || {}) }
     if (path === '/liq/exit/apply') { const r = await applyExit(); if (r.live) followLiq(); if (r.paper) followProva(); return r }
     if (path === '/liq/preview') return preview(body)
