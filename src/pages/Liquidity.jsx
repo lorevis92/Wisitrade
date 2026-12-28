@@ -8,10 +8,12 @@ import { load, save } from '../lib/store.js'
 import PushPanel from '../components/PushPanel.jsx'
 import AutoCard, { AutoHistory } from '../components/LiqAuto.jsx'
 import Table from '../components/Table.jsx'
-import { feed, useLive } from '../lib/live.js'
-import { KINDS, KIND_LIST, GRADES, LIQ_PERP, rangeInfo } from '@shared/liquidity.js'
+import { feed, useLive, useStopDue } from '../lib/live.js'
+import { KINDS, KIND_LIST, GRADES, LIQ_PERP, rangeInfo, exitOf } from '@shared/liquidity.js'
 import LiqGuide from '../components/LiqGuide.jsx'
 import { LiqPanel, OpenTrades, ENDED } from '../components/LiqTrade.jsx'
+import LiqMoves from '../components/LiqMoves.jsx'
+import Sheet from '../components/Sheet.jsx'
 import Head from '../components/LiqHead.jsx'
 const LiqProva = lazy(() => import('../components/LiqProva.jsx'))
 const LiqChart = lazy(() => import('../components/LiqChart.jsx'))
@@ -192,7 +194,7 @@ function ExitCompare({ rows }) {
     {(amb > 0 || ambS > 0) && <p className="note">Casi dubbi, contati al peggio: {amb} con le prime due uscite, {ambS} con la stretta. In quella candela non si sa cosa è stato toccato prima.</p>}
   </>
 }
-const TradeList = ({ list }) => <div className="liq-list" style={{ marginTop: 8 }}>{list.map(t => <div className="row" key={t.id}><span><span className={t.side > 0 ? 'up' : 'down'}>{t.side > 0 ? '▲' : '▼'}</span> <b>{short(t.perp)}</b> {t.reason}<div className="note">{new Date(t.openedAt).toLocaleString('it-CH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {fmtPrice(t.entry)} → {fmtPrice(t.exit)}{t.sig ? ` · ${KINDS[t.sig.kind].label} ${t.sig.grade}` : ' · senza segnale'}{t.handled && t.auto ? ' · aperto dall\'automatico' : ''}{t.warnings?.includes('contro') ? ' · contro il suggerimento' : ''}{t.final ? '' : ' · provvisorio'}</div></span><span className={`mono ${t.pnl >= 0 ? 'up' : 'down'}`}>{fmtSigned(t.pnl)} USDT<div className="note">{fmtSigned(t.R, 1)}R</div></span></div>)}</div>
+const TradeList = ({ list }) => <div className="liq-list" style={{ marginTop: 8 }}>{list.map(t => <div className="row" key={t.id}><span><span className={t.side > 0 ? 'up' : 'down'}>{t.side > 0 ? '▲' : '▼'}</span> <b>{short(t.perp)}</b> {t.reason}<div className="note">{new Date(t.openedAt).toLocaleString('it-CH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {fmtPrice(t.entry)} → {fmtPrice(t.exit)}{t.sig ? ` · ${KINDS[t.sig.kind].label} ${t.sig.grade}` : ' · senza segnale'}{t.handled && t.auto ? ' · aperto dall\'automatico' : ''}{t.warnings?.includes('contro') ? ' · contro il suggerimento' : ''}{t.final ? '' : ' · provvisorio'}</div><LiqMoves t={t} /></span><span className={`mono ${t.pnl >= 0 ? 'up' : 'down'}`}>{fmtSigned(t.pnl)} USDT<div className="note">{fmtSigned(t.R, 1)}R</div></span></div>)}</div>
 const isBtc = t => t.perp === LIQ_PERP
 function History({ view, go }) { // solo BTC a 5 minuti; i trade chiusi su altri titoli restano in elenco, fuori dalle statistiche
   const [rows, setRows] = useState(null), [auto, setAuto] = useState(null), [err, setErr] = useState(null), [kind, setKind] = useState(''), [n, setN] = useState(40)
@@ -223,18 +225,28 @@ function History({ view, go }) { // solo BTC a 5 minuti; i trade chiusi su altri
 
 // ---------- Regole ----------
 const FIELDS = [['capital', 'Capitale della sezione', 'USDT', 'Su questa cifra si calcolano rischio e perdita del giorno.'], ['riskPct', 'Rischio per trade', '%', 'Perdita allo stop, costi compresi.'], ['dayLossPct', 'Perdita del giorno', '%', 'A mano serve una seconda conferma, in automatico non si entra più.'], ['pauseMin', 'Pausa dopo due perdite di fila', 'min', 'Contano solo le perdite oltre 0,25R: i pareggi no.'], ['minRR', 'Spazio minimo fino al target', 'x stop', 'Strada libera rispetto allo stop, tolti i costi (R:R netto). Sotto, il segnale è «poco conveniente».'], ['leverage', 'Leva di partenza', 'x', 'La scegli comunque a ogni trade.']]
-const EXIT_FIELDS = [['beMargin', 'Scatto oltre il pareggio', '%', 'Lo stop va al pareggio quando il prezzo lo supera di tanto.'], ['trailAtr', 'Distanza dello stop', 'ATR', '14 candele da 5 minuti.'], ['trailMin', 'Distanza minima', '%'], ['trailMax', 'Distanza massima', '%'], ['trailTight', 'Distanza dopo il target', '%'], ['stopStep', 'Spostamento minimo', '%', 'Lo stop si aggiorna solo se migliora almeno di tanto.']]
+const EXIT_FIELDS = [['beMargin', 'Scatto oltre il pareggio', '%', 'Lo stop va al pareggio quando il prezzo lo supera di tanto.'], ['trailAtr', 'Distanza dello stop', 'ATR', '14 candele da 5 minuti.'], ['trailMin', 'Distanza minima', '%', 'Uguale alla massima: distanza fissa, l\'ATR non conta.'], ['trailMax', 'Distanza massima', '%'], ['trailTight', 'Distanza dopo il target', '%'], ['stopStep', 'Spostamento minimo', '%', 'Lo stop si aggiorna solo se migliora almeno di tanto.']]
 const AUTO_FIELDS = [['autoLev', 'Leva', 'x'], ['autoLate', 'Ritardo massimo del segnale', 'min'], ['autoAway', 'Prezzo spostato al massimo', '%', 'Rispetto alla distanza dello stop.']]
 const TIGHT_FIELDS = [['sMargin', 'Scatto oltre il pareggio', '%'], ['sAtr', 'Distanza dello stop', 'ATR'], ['sMin', 'Distanza minima', '%'], ['sMax', 'Distanza massima', '%']]
 function Rules({ view, reload }) {
-  const [f, setF] = useState(() => ({ ...view.settings })), [msg, setMsg] = useState(null)
-  const put = async (patch = {}) => { const s = { ...f, ...patch, autoPerps: null }; setF(s); setMsg(null); try { const r = await post('/api/liq/settings', { settings: s }); setF(r.settings); setMsg('Salvato.'); reload() } catch (e) { setMsg(e.message) } }
+  const [f, setF] = useState(() => ({ ...view.settings })), [msg, setMsg] = useState(null), [ask, setAsk] = useState(null), [busy, setBusy] = useState(false)
+  const saved = useRef(exitOf(view.settings)) // valori dell'uscita prima di salvare
+  const put = async (patch = {}) => { const s = { ...f, ...patch, autoPerps: null }; setF(s); setMsg(null); try { const r = await post('/api/liq/settings', { settings: s }); setF(r.settings); setMsg('Salvato.'); reload(); await offer(exitOf(r.settings)) } catch (e) { setMsg(e.message) } }
+  // uscita cambiata con una posizione aperta: si chiede se vale anche per quella
+  const offer = async now => {
+    const same = JSON.stringify(now) === JSON.stringify(saved.current)
+    saved.current = now
+    if (same) return
+    const [p, v] = await Promise.all([get('/api/liq/prova'), get('/api/liq/view')]), who = [...v.trades.open.filter(t => t.rule && !t.hand).map(t => `${t.side > 0 ? 'Long' : 'Short'} ${short(t.perp)} nel Reale`), ...(p.pos ? [`${p.pos.side > 0 ? 'Long' : 'Short'} BTC nella Prova`] : [])]
+    if (who.length) setAsk(who)
+  }
+  const apply = async () => { setBusy(true); try { await post('/api/liq/exit/apply', {}); setMsg('Salvato e applicato anche alla posizione aperta.'); setAsk(null); reload() } catch (e) { setMsg(e.message); setAsk(null) } finally { setBusy(false) } }
   const row = ([k, t, u, n]) => <label className="toggle" key={k}><span>{t}{n && <div className="note">{n}</div>}</span><span className="input-suffix liq-short"><input inputMode="decimal" value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value.replace(',', '.') })} />{u && <span>{u}</span>}</span></label>
   return (
     <div className="card">
       {FIELDS.map(row)}
       <label className="toggle"><span>Blocca a perdita del giorno raggiunta<div className="note">Spento: avviso e seconda conferma. Acceso: fino a domani non si apre.</div></span><input type="checkbox" checked={f.dayBlock} onChange={() => put({ dayBlock: !f.dayBlock })} /></label>
-      <label className="toggle"><span>Uscita «Pareggio e segui»<div className="note">Vale per le posizioni nuove, con i valori del momento in cui si aprono. Spenta: stop e target fissi su Bitunix.</div></span><input type="checkbox" checked={f.exitOn} onChange={() => put({ exitOn: !f.exitOn })} /></label>
+      <label className="toggle"><span>Uscita «Pareggio e segui»<div className="note">Vale per le posizioni nuove. Se cambi i valori dell'uscita, ti chiedo se usarli anche per quella aperta. Spenta: stop e target fissi su Bitunix.</div></span><input type="checkbox" checked={f.exitOn} onChange={() => put({ exitOn: !f.exitOn })} /></label>
       <details className="fold"><summary>Automatico: quali segnali</summary>
         <div className="note" style={{ margin: '12px 0 6px' }}>Comportamenti</div>
         <div className="chips">{KIND_LIST.map(k => { const on = f.autoKinds.includes(k); return <button key={k} className={`chip ${on ? 'active' : ''}`} aria-pressed={on} onClick={() => setF({ ...f, autoKinds: on ? f.autoKinds.filter(x => x !== k) : [...f.autoKinds, k] })}>{KINDS[k].label}</button> })}</div>
@@ -247,6 +259,11 @@ function Rules({ view, reload }) {
       </details>
       {f.exitOn && <details className="fold"><summary>Valori dell'uscita</summary>{EXIT_FIELDS.map(row)}</details>}
       <details className="fold"><summary>Uscita stretta <small>solo confronto nello storico</small></summary>{TIGHT_FIELDS.map(row)}</details>
+      {ask && <Sheet title="Applicare alla posizione aperta?" onClose={() => (busy ? false : setAsk(null))}>
+        <p className="body">I valori nuovi dell'uscita sono salvati per le prossime posizioni. Vuoi usarli anche per {ask.join(' e ')}?</p>
+        <p className="note">Lo stop non torna mai indietro: se con i valori nuovi starebbe più lontano, resta dov'è.</p>
+        <div className="btns"><button className="btn ghost" disabled={busy} onClick={() => setAsk(null)}>Solo le prossime</button><button className="btn" disabled={busy} onClick={apply}>{busy ? 'Applico…' : 'Sì, anche questa'}</button></div>
+      </Sheet>}
       <button className="btn" onClick={() => put()}>Salva</button>{msg && <div className="note" role="status" style={{ marginTop: 8 }}>{msg}</div>}
       <p className="note">Rischi {fmtUsd(f.capital * f.riskPct / 100)} USDT a trade, {fmtUsd(f.capital * f.dayLossPct / 100)} USDT al giorno. Stop, margine isolato e controlli sull'exchange sono sempre attivi e non si spengono.</p>
     </div>
@@ -259,7 +276,8 @@ export default function Liquidity() {
   const tab = TABS.some(x => x[0] === params.get('tab')) ? params.get('tab') : 'sorveglia', btc = tab === 'sorveglia'
   const go = p => { setParams(p); if (!p.k) window.scrollTo(0, 0) }
   const reload = useCallback(() => get('/api/liq/view').then(x => { setView(x); setErr(null) }).catch(e => { if (/codice/i.test(e.message)) setAuthed(false); else setErr(e.message) }), [])
-  useEffect(() => { if (!authed) return; reload(); const id = setInterval(() => { if (!document.hidden) reload() }, view?.follow ? 5000 : view?.slow ? 60000 : 20000); return () => clearInterval(id) }, [authed, reload, view?.slow, !!view?.follow])
+  const due = useStopDue((view?.trades.open || []).filter(t => t.perp === LIQ_PERP && t.rise && !t.hand)) // stop che sta per muoversi: la pagina lo mostra subito
+  useEffect(() => { if (!authed) return; reload(); const id = setInterval(() => { if (!document.hidden) reload() }, due ? 1000 : view?.follow ? 5000 : view?.slow ? 60000 : 20000); return () => clearInterval(id) }, [authed, reload, view?.slow, !!view?.follow, due])
   if (!authed && tab !== 'guida') return <Gate onOk={() => setAuthed(true)} />
   return (
     <div className="liq">

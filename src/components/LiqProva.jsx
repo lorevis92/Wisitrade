@@ -1,10 +1,10 @@
 // Scheda «Prova» di Liquidità: conto finto da 2000 USDT su BTC. Si apre sul grafico; riusa prezzo in tempo reale, grafico, segnali e regole
 // dell'uscita. Chiama solo le rotte /api/liq/prova (server/liquidity-paper.js), che non possono inviare ordini.
-// Colore azzurro (--prova) e scritta PROVA sempre in vista: non si confonde con il Reale.
+// Colore azzurro (--prova) e scritta PROVA sempre in vista nella barra in alto dell'app (Layout.jsx): non si confonde con il Reale e non copre niente.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { get, post, fmtPrice, fmtUsd, fmtSigned } from '../lib/api.js'
 import { load, save } from '../lib/store.js'
-import { feed, useLive } from '../lib/live.js'
+import { feed, useLive, useStopDue } from '../lib/live.js'
 import { C } from '../lib/theme.js'
 import { KINDS, PHASES } from '@shared/liquidity.js'
 import { paperQuote, paperStats, paperPhase, netAt, resultOf, HOW_NAME } from '@shared/paper.js'
@@ -13,6 +13,7 @@ import Sheet from './Sheet.jsx'
 import Table from './Table.jsx'
 import PushPanel from './PushPanel.jsx'
 import { SignalInfo } from './LiqTrade.jsx'
+import LiqMoves, { lagText, closeLag } from './LiqMoves.jsx'
 import ProvaCurve from './ProvaCurve.jsx'
 const LiqChart = lazy(() => import('./LiqChart.jsx'))
 
@@ -74,13 +75,14 @@ function Position({ v, px, busy, onAuto, onMove }) {
   return (
     <div className="card pv-pos">
       <div className="row"><span><span className={`pill ${t.side > 0 ? 'long' : 'short'}`}>{sideName(t.side)} {t.lev}x</span> <b>BTC</b> <small className="sec">{t.src === 'segnale' ? `da segnale, ${KINDS[t.sig?.kind]?.label || ''}` : 'idea mia'}</small></span><span className="sec">{when(t.openedAt)}</span></div>
-      <div className={`liq-phase ${t.manual ? 'hand' : phase}`} role="status"><b>{t.manual ? 'Stop manuale' : PHASES[phase]}</b><small>{t.manual ? 'L\'app non lo tocca più: lo sposti tu.' : phase === 'attesa' ? `Lo stop va al pareggio quando il prezzo supera ${fmtPrice(t.be * (1 + t.side * t.rule.beMargin / 100))}.` : phase === 'pareggio' ? 'Costi compresi, da qui non dovresti più perdere.' : 'Lo stop segue il prezzo migliore e non torna indietro.'}</small></div>
-      <div className="pos-grid"><span>Entrata<br /><b className="mono">{fmtPrice(t.entry)}</b></span><span>Pareggio netto<br /><b className="mono">{fmtPrice(t.be)}</b></span><span>Stop<br /><b className="mono">{fmtPrice(t.stop)}</b></span><span>Liquidazione<br /><b className="mono">{fmtPrice(t.liq)}</b></span></div>
+      <div className={`liq-phase ${t.manual ? 'hand' : phase}`} role="status"><b>{t.manual ? 'Stop manuale' : PHASES[phase]}</b><small>{t.manual ? 'L\'app non lo tocca più: lo sposti tu.' : phase === 'attesa' ? `Lo stop va al pareggio quando il prezzo ${t.side > 0 ? 'supera' : 'scende sotto'} ${fmtPrice(t.be * (1 + t.side * t.rule.beMargin / 100))}.` : phase === 'pareggio' ? 'Costi compresi, da qui non dovresti più perdere.' : 'Lo stop segue il prezzo migliore e non torna indietro.'}</small></div>
+      <div className="pos-grid"><span>Entrata<br /><b className="mono">{fmtPrice(t.entry)}</b></span><span>Pareggio netto<br /><b className="mono">{fmtPrice(t.be)}</b></span><span>Stop<br /><b className="mono">{fmtPrice(t.stop)}</b><small className="liq-rise">{t.manual ? 'fermo, lo sposti tu' : t.rise ? `${phase === 'attesa' ? 'al pareggio' : t.side > 0 ? 'sale' : 'scende'} da ${fmtPrice(t.rise)}` : ''}</small></span><span>Liquidazione<br /><b className="mono">{fmtPrice(t.liq)}</b></span></div>
       <div className="kv"><span className="sec">Se scatta lo stop</span><span className={`mono ${tone(at)}`}>{fmtSigned(at)} USDT, {R1(at / t.risk)}</span></div>
       <div className="kv"><span className="sec">Margine</span><span className="mono">{fmtUsd(t.margin)} USDT</span></div>
       <div className="kv"><span className="sec">Commissione d'entrata</span><span className="mono">{fmtUsd(t.feeIn)}</span></div>
       <div className="kv"><span className="sec">Funding</span><span className="mono">{fmtSigned(t.fund)}</span></div>
       {v.fresh === false && <div className="warn">Il controllo ogni secondo si era fermato: sta ripartendo e recupera dalle candele da 1 minuto, contando il caso peggiore.</div>}
+      <LiqMoves t={t} />
       {t.manual && <button className="btn ghost pv-ghost" disabled={busy} onClick={onAuto}>Torna automatico</button>}
       <details className="fold"><summary>Scrivi il prezzo dello stop</summary><p className="note">Oppure trascina la sua etichetta sul grafico.</p><div className="liq-fields pv-two"><label className="field"><span className="lab">Nuovo stop</span><input inputMode="decimal" value={edit} placeholder={String(t.stop)} onChange={e => setEdit(e.target.value)} /></label><button className="btn ghost pv-ghost" disabled={!p || busy} onClick={() => { onMove(p); setEdit('') }}>Mostra</button></div></details>
     </div>
@@ -88,10 +90,11 @@ function Position({ v, px, busy, onAuto, onMove }) {
 }
 
 function TradeInfo({ t }) {
-  const L = [['Entrata', `${fmtPrice(t.entry)} · ${when(t.openedAt)}`], ['Uscita', `${fmtPrice(t.exit)} · ${when(t.closedAt)}`], ['Motivo', `${HOW_NAME[t.how]}${t.amb ? ' (caso dubbio, contato al peggio)' : ''}`], ['Origine', t.src === 'segnale' ? `Da segnale: ${KINDS[t.sig?.kind]?.label || ''} ${t.sig?.grade || ''}` : 'Idea mia'], ['Stop spostato a mano', t.moved ? `sì, ${t.moved} ${t.moved === 1 ? 'volta' : 'volte'}${t.widened ? ', anche allontanato' : ''}` : 'no'], ['Pareggio raggiunto', t.be ? 'sì' : 'no'], ['Massimo guadagno toccato', `${fmtSigned(t.maxGain)} USDT`], ['Lordo', fmtSigned(t.gross)], ['Commissioni', `−${fmtUsd(t.fees)}`], ['Funding', fmtSigned(t.fund)], ['Netto', `${fmtSigned(t.pnl)} USDT, ${R1(t.R)}`], ['Cashback, a parte', fmtSigned(t.cash)]]
+  const L = [['Entrata', `${fmtPrice(t.entry)} · ${when(t.openedAt)}`], ['Uscita', `${fmtPrice(t.exit)} · ${when(t.closedAt)}`], ['Motivo', `${HOW_NAME[t.how]}${t.amb ? ' (caso dubbio, contato al peggio)' : ''}`], ['Origine', t.src === 'segnale' ? `Da segnale: ${KINDS[t.sig?.kind]?.label || ''} ${t.sig?.grade || ''}` : 'Idea mia'], ['Stop spostato a mano', t.moved ? `sì, ${t.moved} ${t.moved === 1 ? 'volta' : 'volte'}${t.widened ? ', anche allontanato' : ''}` : 'no'], ['Pareggio raggiunto', t.be ? 'sì' : 'no'], ...(t.lag?.n ? [['Ritardo dello stop', lagText(t.lag)]] : []), ...(closeLag(t) ? [['Stop', closeLag(t)]] : []), ['Massimo guadagno toccato', `${fmtSigned(t.maxGain)} USDT`], ['Lordo', fmtSigned(t.gross)], ['Commissioni', `−${fmtUsd(t.fees)}`], ['Funding', fmtSigned(t.fund)], ['Netto', `${fmtSigned(t.pnl)} USDT, ${R1(t.R)}`], ['Cashback, a parte', fmtSigned(t.cash)]]
   return <>
     {L.map(([a, b]) => <div className="kv" key={a}><span className="sec">{a}</span><span className="mono">{b}</span></div>)}
     {t.how === 'me' && <div className="kv"><span className="sec">Lasciando fare allo stop</span><span className="mono">{t.ghost?.end ? `${fmtSigned(t.ghost.end.pnl)} USDT, ${R1(t.ghost.end.R)} (${HOW_NAME[t.ghost.end.how].toLowerCase()})` : 'non ancora finita'}</span></div>}
+    <LiqMoves t={t} />
     {t.gaps > 0 && <p className="note">Il controllo si è interrotto durante il trade: quel tratto è ricostruito dalle candele da 1 minuto, contando il caso peggiore.</p>}
   </>
 }
@@ -133,7 +136,9 @@ export default function LiqProva({ view }) {
   const stage = useRef(null), sending = useRef(false), seq = useRef(0), px = usePx(d?.price ?? view.btc.price), pos = v?.pos || null
   const load1 = useCallback(() => { const n = ++seq.current; return get('/api/liq/prova').then(x => { if (n === seq.current && !sending.current) { setV(x); setErr(null) } }).catch(e => setErr(e.message)) }, [])
   const loadChart = useCallback(() => get('/api/liq/chart').then(setD).catch(e => setErr(e.message)), [])
-  useEffect(() => { load1(); const id = setInterval(() => { if (!document.hidden) load1() }, pos ? 2500 : 15000); return () => clearInterval(id) }, [load1, !!pos])
+  // appena il prezzo supera il punto in cui lo stop si muove, si rilegge più volte al secondo: lo stop nuovo si vede subito
+  const due = useStopDue(pos && !pos.manual ? [{ side: pos.side, rise: pos.rise }] : [])
+  useEffect(() => { load1(); const id = setInterval(() => { if (!document.hidden) load1() }, !pos ? 15000 : due ? 600 : 2000); return () => clearInterval(id) }, [load1, !!pos, due])
   useEffect(() => {
     loadChart(); const id = setInterval(() => { if (!document.hidden) loadChart() }, 20000)
     let t = feed.snapshot().bar?.t || 0, w = 0
@@ -159,6 +164,23 @@ export default function LiqProva({ view }) {
     return () => { on = false; clearInterval(id) }
   }, [ordering, sigId])
   useEffect(() => { if (!pos) setPend(null) }, [!!pos])
+  // il prezzo in tempo reale tocca lo stop: si dice subito e si chiede al server di verificare e chiudere. Decide lui, una volta sola
+  const [hit, setHit] = useState(null), posId = pos?.id, stopAt = pos?.stop, side0 = pos?.side
+  useEffect(() => {
+    setHit(null)
+    if (!posId) return
+    let on = true, first = 0, busy = false, askedAt = 0
+    const ask = async () => {
+      busy = true; askedAt = Date.now()
+      try { const r = await post('/api/liq/prova/check', { id: posId }); if (on && r.closed) { setMsg(`${HOW_NAME[r.closed.how]}: ${fmtSigned(r.closed.pnl)} USDT finti, ${R1(r.closed.R)}.`); setV(x => ({ ...x, pos: null })) } } catch { /* già chiusa dal controllo, o rete: si rilegge */ } finally { busy = false; if (on) load1() }
+    }
+    const off = feed.subscribe(s => {
+      if (s.stale || !(s.price > 0)) return
+      if (side0 * (s.price - stopAt) <= 0 && !first) { first = Date.now(); setHit({ at: first }) }
+      if (first && !busy && Date.now() - askedAt > 1000) { if (Date.now() - first < 15000) ask(); else { first = 0; setHit(null) } } // tornato indietro e il server non lo conferma: resta aperta
+    })
+    return () => { on = false; off() }
+  }, [posId, stopAt, side0, load1])
 
   const run1 = async (path, body, ok) => {
     if (sending.current) return // un doppio tocco non fa due volte
@@ -183,7 +205,6 @@ export default function LiqProva({ view }) {
   const prova = { tags, trades: now, on: panel?.t?.id, onTrade: t => setPanel({ k: 'trade', t }), onDrag }
   return (
     <div className="prova">
-      <div className="pv-band" role="note"><b>Prova</b><span>Soldi finti, prezzi veri</span></div>
       <Head price={d?.price ?? view.btc.price} />
       {v && <Money v={v} px={px} />}
       {err && <div className="warn bad" role="alert">{err}</div>}
@@ -201,7 +222,7 @@ export default function LiqProva({ view }) {
           <div className="pv-say" role="status"><b className={tone(at)}>{at < 0 ? 'Perdi' : 'Guadagni'} {fmtUsd(Math.abs(at))} USDT</b><small>{bad || <>Stop a {fmtPrice(pend)}, {R1(at / pos.risk)}.{at < before - 0.005 ? ` Più lontano: prima ${fmtSigned(before)}.` : ''}</>}</small></div>
           <button className="btn ghost" disabled={busy} onClick={() => setPend(null)}>Annulla</button><button className="btn pv-btn" disabled={busy || !!bad} onClick={() => run1('/api/liq/prova/move', { id: pos.id, stop: pend }, r => { setPend(null); setV(x => ({ ...x, pos: r.pos })) })}>Sposta</button>
         </> : pos ? <>
-          <div className="pv-say"><b className={tone(u)}>{fmtSigned(u)} USDT</b><small>Prova, {R1(u / pos.risk)}</small></div>
+          <div className="pv-say" role="status">{hit ? <><b className="down">Stop toccato</b><small>Il server verifica e chiude</small></> : <><b className={tone(u)}>{fmtSigned(u)} USDT</b><small>Prova, {R1(u / pos.risk)}</small></>}</div>
           <button className="btn pv-btn" disabled={busy} onClick={() => run1('/api/liq/prova/close', { id: pos.id }, r => setV(x => ({ ...x, pos: r.pos })))}>{busy ? 'Attendi…' : 'Chiudi ora'}</button>
         </> : <><button className="btn pv-long" onClick={() => order(1)}>Long</button><button className="btn pv-short" onClick={() => order(-1)}>Short</button></>}
       </div>}

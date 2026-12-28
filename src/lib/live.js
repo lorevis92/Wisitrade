@@ -31,3 +31,16 @@ export function useLivePrice(on = true) {
   }, [on])
   return p
 }
+// true per un po' quando il prezzo ha superato il punto in cui lo stop si muove: la pagina rilegge subito la posizione. list = [{ side, rise }]
+export function useStopDue(list) {
+  const key = JSON.stringify(list.filter(x => x.rise > 0).map(x => [x.side, x.rise])), [due, set] = useState(false)
+  useEffect(() => {
+    set(false)
+    const l = JSON.parse(key)
+    if (!l.length) return
+    let id = 0
+    const off = feed.subscribe(s => { if (!id && s.price > 0 && l.some(([side, p]) => side * (s.price - p) >= 0)) { set(true); id = setTimeout(() => set(false), 20000) } })
+    return () => { off(); clearTimeout(id) }
+  }, [key])
+  return due
+}

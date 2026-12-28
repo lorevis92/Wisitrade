@@ -25,8 +25,8 @@ export const FEE = 0.06, SLIP = 0.01
 export const COST_PCT = 2 * (FEE + SLIP)
 export const NARROW_X = 4 // range "stretto" se alto meno di 4 volte i costi di andata e ritorno
 
-// Uscita «Pareggio e segui»: valori in % del prezzo (trailAtr = volte l'ATR). Quelli con la s iniziale sono l'uscita stretta, solo per confronto nello storico.
-export const EXIT_DEFAULTS = { beMargin: 0.1, trailAtr: 1.5, trailMin: 0.2, trailMax: 0.35, trailTight: 0.15, stopStep: 0.02 }
+// Uscita «Pareggio e segui»: valori in % del prezzo (trailAtr = volte l'ATR; con minima e massima uguali la distanza è fissa e l'ATR non conta). Quelli con la s iniziale sono l'uscita stretta, solo per confronto nello storico.
+export const EXIT_DEFAULTS = { beMargin: 0.1, trailAtr: 1.5, trailMin: 0.2, trailMax: 0.2, trailTight: 0.15, stopStep: 0.02 }
 export const TIGHT_DEFAULTS = { sMargin: 0.03, sAtr: 1, sMin: 0.1, sMax: 0.25 }
 // Automatico: autoPerps null = tutti i titoli seguiti; autoAway = quanto può essersi spostato il prezzo, in % della distanza dello stop
 export const AUTO_DEFAULTS = { autoPerps: null, autoKinds: ['sweep', 'falso', 'breakout', 'retest', 'bilaterale'], autoGrade: 'B', autoGood: true, autoLev: 7, autoMax: 2, autoLate: 2, autoAway: 25 }
@@ -43,6 +43,9 @@ export function cleanLiqSettings(x = {}) {
   if (Array.isArray(x?.autoKinds)) out.autoKinds = AUTO_DEFAULTS.autoKinds.filter(k => x.autoKinds.includes(k))
   if (['A', 'B', 'C'].includes(x?.autoGrade)) out.autoGrade = x.autoGrade
   out.autoGood = x?.autoGood !== false
+  // impostazioni salvate prima del 28/12/2026 (senza v) con la distanza di allora, 0,20%–0,35%: passano a 0,20% fisso
+  if (x && !(x.v >= 2) && out.trailMin === 0.2 && out.trailMax === 0.35) out.trailMax = 0.2
+  out.v = 2
   if (out.trailMin > out.trailMax) out.trailMax = out.trailMin
   if (out.sMin > out.sMax) out.sMax = out.sMin
   return out
@@ -62,6 +65,32 @@ export function bePrice(side, entry, fee = FEE, slip = SLIP) {
   const f = fee / 100, k = slip / 100
   return side > 0 ? entry * (1 + f) / ((1 - k) * (1 - f)) : entry * (1 - f) / ((1 + k) * (1 + f))
 }
+// distanza dello stop dal prezzo migliore, in %
+export function trailOf(exit, atrPct, tight = false) {
+  const d = atrPct > 0 ? Math.min(exit.trailMax, Math.max(exit.trailMin, atrPct * exit.trailAtr)) : exit.trailMax
+  return tight ? Math.min(d, exit.trailTight) : d
+}
+// arrotondato dal lato che protegge di più: il pareggio non si perde per un decimale
+export const roundStop = (side, p, dec) => { const k = 10 ** dec; return Number((side > 0 ? Math.ceil(p * k - 1e-6) / k : Math.floor(p * k + 1e-6) / k).toFixed(dec)) }
+// Tutti i prezzi arrivati tra un controllo e l'altro, in ordine: ticks = [{ p, t, est }]. x come followStep, più stop (attuale) e dec.
+// w = stop nuovo, o null se non si muove; cross = ora del primo prezzo che lo ha fatto muovere (est = ricavata da una candela, poll = prezzo letto a richiesta: non esatta).
+export function followTicks(x, st, ticks, atrPct) {
+  let s = { on: !!st?.on, best: st?.best ?? null, tight: !!st?.tight }, w = null, cross = null, est = false, poll = false
+  for (const k of ticks) {
+    const { want, ...n } = followStep(x, s, k.p, atrPct)
+    s = n
+    if (want === null) continue
+    const r = roundStop(x.side, want, x.dec)
+    if (x.side * (r - x.stop) > 0 && x.side * (r - x.stop) / k.p * 100 >= x.exit.stopStep) { if (cross === null) { cross = k.t; est = !!k.est; poll = !k.x && !est } w = r }
+  }
+  return { st: s, w, cross, est, poll }
+}
+// Prezzo a cui lo stop comincerà a muoversi: lo scatto al pareggio, poi stop attuale + distanza + spostamento minimo
+export function riseAt({ side, be, exit, stop, on, tight = false }, atrPct) {
+  return on ? stop / (1 - side * (trailOf(exit, atrPct, tight) + exit.stopStep) / 100) : be * (1 + side * exit.beMargin / 100)
+}
+// ritardo tra soglia superata e stop mosso: quanti spostamenti, somma e massimo in ms (solo quelli con l'ora esatta)
+export const addLag = (g, m) => (m.est || m.poll || !(m.cross > 0) ? g || null : { n: (g?.n || 0) + 1, sum: (g?.sum || 0) + Math.max(0, m.at - m.cross), max: Math.max(g?.max || 0, m.at - m.cross) })
 // Un passo a ogni prezzo letto. x = { side, be, target, exit }; st = { on, best, tight }. want = stop voluto (null: si aspetta ancora il pareggio)
 export function followStep(x, st, price, atrPct) {
   const { side, be, exit } = x, out = { on: !!st?.on, best: st?.best ?? null, tight: !!st?.tight, want: null }
@@ -71,8 +100,7 @@ export function followStep(x, st, price, atrPct) {
     out.on = true; out.best = price
   }
   if (side * (price - out.best) > 0) out.best = price
-  let d = atrPct > 0 ? Math.min(exit.trailMax, Math.max(exit.trailMin, atrPct * exit.trailAtr)) : exit.trailMax
-  if (out.tight) d = Math.min(d, exit.trailTight)
+  const d = trailOf(exit, atrPct, out.tight)
   const trail = out.best * (1 - side * d / 100)
   out.want = side * (trail - be) > 0 ? trail : be
   return out

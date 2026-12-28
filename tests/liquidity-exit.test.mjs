@@ -21,7 +21,7 @@ async function setup({ metas = {}, bx = {} } = {}) {
   __setDb(db.client); globalThis.fetch = async (u, i) => (await hooks.fetch?.(u, i)) || ex.fetch(u, i); notes = []
   D.only = null; D.now = () => clock; D.wait = async () => {}; D.notify = async p => { notes.push(p) }; D.nyInfo = () => ({ date: '2026-12-22', minutes: 700, isWeekday: true }); D.context = async () => null
   D.getPairs = async () => [pair('BTCUSDT'), pair('NVDAUSDT')]
-  F.atr = async () => 0.2; F.busy = async () => false; F.sleep = async ms => { clock += ms; await hooks.tick?.() }
+  F.stream = () => null; F.price = async l => Object.fromEntries(Object.entries(await D.bx.tickers(l)).map(([k, v]) => [k, v.last])); F.klines = async () => []; F.atr = async () => 0.2; F.busy = async () => false; F.sleep = async ms => { clock += ms; await hooks.tick?.() }
   Object.assign(R, { now: () => clock, sleep: F.sleep, busy: async () => false, take: async () => true })
 }
 const T = () => db.tables.wt_meta.filter(r => r.key.startsWith('liq:tr:')).map(r => r.value).at(-1)
@@ -47,7 +47,7 @@ await test('pareggio netto: commissioni dei due lati e slittamento, long e short
 })
 await test('regole: attesa, scatto a +0,10%, distanza tra 0,20% e 0,35%, stretta a 0,15% dopo il target, mai indietro', () => {
   for (const s of [1, -1]) {
-    const be = 100 * (1 + s * 0.0014), x = { side: s, be, target: 100 + s * 2, exit: EXIT_DEFAULTS }, P = d => be * (1 + s * d / 100)
+    const be = 100 * (1 + s * 0.0014), x = { side: s, be, target: 100 + s * 2, exit: { ...EXIT_DEFAULTS, trailMax: 0.35 } }, P = d => be * (1 + s * d / 100)
     let st = followStep(x, null, P(0.09), 0.2); assert.equal(st.want, null)
     st = followStep(x, st, P(0.1001), 0.2); assert.equal(st.want, be)
     const dist = (atr, price = P(1)) => { const r = followStep(x, st, price, atr); return s * (r.best - r.want) / r.best * 100 }
@@ -65,7 +65,7 @@ for (const s of [1, -1]) {
   })
   await test(`${L}: segue il prezzo, non torna mai indietro, si stringe dopo il target`, async () => {
     await setup(); await open(s); slHist.length = 0; track()
-    await run([30, 40, 80, 60, 120, 110, 200, 310, 320, 302].map(b => up(s, b)))
+    await run([30, 40, 80, 65, 120, 110, 200, 310, 320, 302].map(b => up(s, b)))
     for (let i = 1; i < slHist.length; i++) assert.ok(s * (slHist[i] - slHist[i - 1]) > 0, slHist.join())
     const c = T(); assert.equal(c.reason, 'stop che segue'); assert.ok(Math.abs(s * (up(s, 320) - c.stop) / up(s, 320) * 100 - 0.15) < 0.01, c.stop); assert.ok(c.R > 1)
   })

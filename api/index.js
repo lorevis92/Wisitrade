@@ -23,8 +23,8 @@ import { adapter, adapterOf } from '../server/exchanges/index.js'
 import { EX_LIST, DEFAULT_EX, ACCOUNT_KEYS, isEx, liveKey, kindOf, exOf, isAccount, acctName, exName, exSuffix, prepDay } from '../shared/venues.js'
 import { skipKey, brakeKey } from '../server/strategy.js'
 import { cmpKey } from '../server/compare.js'
-import { runLiquidity, strategyHours, liqView, liqChart, liqPrice, signalHistory, setWatch, saveLiqSettings } from '../server/liquidity.js'
-import { runPaper, paperView, paperPlan, paperTrades, openPaper, movePaper, autoPaper, closePaper, resetPaper } from '../server/liquidity-paper.js'
+import { runLiquidity, strategyHours, liqView, liqChart, liqPrice, signalHistory, setWatch, applyExit, saveLiqSettings } from '../server/liquidity.js'
+import { runPaper, paperView, paperPlan, paperTrades, openPaper, movePaper, checkPaper, autoPaper, closePaper, resetPaper } from '../server/liquidity-paper.js'
 import { preview, openTrade, closeTrade, moveTrade, setHand } from '../server/liquidity-orders.js'
 import { runFollow } from '../server/liquidity-follow.js'
 import { A as liqAuto, setAuto, autoInfo, autoHistory, closeAll } from '../server/liquidity-auto.js'
@@ -320,6 +320,7 @@ async function liqRoute(m, path, body, url) {
   } else if (m === 'POST') {
     if (path === '/liq/watch') return setWatch(body.watch)
     if (path === '/liq/settings') return { settings: await saveLiqSettings(body.settings || {}) }
+    if (path === '/liq/exit/apply') { const r = await applyExit(); if (r.live) followLiq(); if (r.paper) followProva(); return r }
     if (path === '/liq/preview') return preview(body)
     if (path === '/liq/open') { const r = await openTrade(body); if (r.trade?.rule) followLiq({ wait: true }); return r }
     if (path === '/liq/hand') { const t = await setHand(body.id, body.on === true); if (!t.hand) followLiq({ wait: true }); return { trade: t } }
@@ -328,6 +329,7 @@ async function liqRoute(m, path, body, url) {
     if (path === '/liq/close') return { trade: await closeTrade(body.id) }
     if (path === '/liq/prova/open') { const r = await openPaper(body); if (r.pos) followProva({ wait: true }); return r }
     if (path === '/liq/prova/move') return movePaper(body.id, body.stop)
+    if (path === '/liq/prova/check') { const r = await checkPaper(body.id); if (!r.closed) followProva(); return r }
     if (path === '/liq/prova/auto') return autoPaper(body.id)
     if (path === '/liq/prova/close') return closePaper(body.id)
     if (path === '/liq/prova/reset') { await resetPaper(body.confirm); return paperView() }
@@ -342,7 +344,7 @@ async function route(req, url) {
   const path = '/' + (url.searchParams.get('route') || url.pathname.replace(/^\/api\/?/, '')).replace(/\/+$/, '')
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {})
 
-  if (path === '/health') return { ok: true, at: Date.now() }
+  if (path === '/health') return { ok: true, at: Date.now(), ws: typeof globalThis.WebSocket === 'function' } // ws: il flusso di Bitunix si può usare
 
   // ---- Controllo ogni minuto e controllo veloce (cron-job.org) ----
   // Sezione Liquidità: stessa chiamata ma giro separato, in background e con il suo blocco. Apertura USA ha la precedenza:

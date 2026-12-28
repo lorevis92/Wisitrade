@@ -29,14 +29,15 @@ async function setup(price = () => PX) {
     if (broken?.()) throw new Error('rete')
     if (x.pathname.endsWith('/market/kline')) {
       assert.equal(q.get('interval'), '1m'); const end = Math.min(clock, +q.get('endTime') || Infinity), out = []
-      for (let t = Math.floor(end / M1) * M1, n = 0; n < +q.get('limit'); t -= M1, n++) out.push(bar(t))
+      for (let t = Math.floor(end / M1) * M1 - (end === clock ? M1 : 0), n = 0; n < +q.get('limit'); t -= M1, n++) out.push(bar(t))
       return ok(out.map(b => ({ time: b.t, open: b.o, high: b.h, low: b.l, close: b.c, baseVol: 1 })))
     }
+    if (x.pathname.endsWith('/market/depth')) return ok({ asks: [[String(priceAt(clock)), '1']], bids: [[String(priceAt(clock)), '1']] })
     if (x.pathname.endsWith('/get_funding_rate_history')) return ok(funding.filter(f => f.fundingTime <= clock))
     if (x.pathname.endsWith('/get_position_tiers')) return ok([{ startValue: 0, endValue: 1e5, leverage: 200, maintenanceMarginRate: 0.003 }])
     throw new Error('richiesta inattesa ' + x.pathname)
   }
-  Object.assign(P, { now: () => clock, sleep: async ms => { clock += ms }, notify: async p => { notes.push(p) }, atr: async () => 0.2, slip: async () => 0.01, context: async () => ({ zones: [], atr: PX * 0.002, bars: [] }) })
+  Object.assign(P, { stream: () => null, now: () => clock, sleep: async ms => { clock += ms }, notify: async p => { notes.push(p) }, atr: async () => 0.2, slip: async () => 0.01, context: async () => ({ zones: [], atr: PX * 0.002, bars: [] }) })
   Object.assign(R, { now: () => clock, sleep: P.sleep, busy: async () => false, take: async () => true, clean: async () => {} })
 }
 // una chiamata del controllo dopo l'altra: quella di prima ha finito e lascia il turno
@@ -68,17 +69,17 @@ for (const side of [1, -1]) {
     const c = rows()[0]; assert.equal(c.how, 'stop'); near(c.R, -1, 0.001); assert.equal(c.be, false); near(c.cash, c.fees * 0.3); assert.equal(notes.length, 1)
   })
   await test(`${L}: segue il guadagno, mai indietro, e chiude in utile`, async () => {
-    await setup(path(side, [[0, 0], [120, 2], [150, 1.8], [180, 2.4], [240, 0]])); const t0 = await open(side), stops = [t0.stop]
+    await setup(path(side, [[0, 0], [120, 2], [150, 1.85], [180, 2.4], [240, 0]])); const t0 = await open(side), stops = [t0.stop]
     const sleep = P.sleep; P.sleep = async ms => { await sleep(ms); if (acc().pos) stops.push(acc().pos.stop) }
     await runPaper({ maxMs: 400000 }); const c = rows()[0]
     assert.ok(stops.every((s, i) => !i || side * (s - stops[i - 1]) >= 0)); assert.equal(c.how, 'seguito'); assert.ok(c.R > 3, c.R)
-    near(c.exit, PX * (1 + side * 0.024) * (1 - side * 0.003) * (1 - side * 0.0001), 3); near(c.maxP, PX * (1 + side * 0.024), 1); assert.ok(c.maxGain > c.pnl)
+    near(c.exit, PX * (1 + side * 0.024) * (1 - side * 0.002) * (1 - side * 0.0001), 3); near(c.maxP, PX * (1 + side * 0.024), 1); assert.ok(c.maxGain > c.pnl)
   })
 }
 await test('tocco dello stop tra due letture: il minimo nuovo della candela lo fa scattare anche se il prezzo è già tornato su', async () => {
   await setup(t => ((t - T0) / 1000 === 10.5 ? PX * 0.99 : PX)); await open()
-  const k = P.klines; P.klines = async (...a) => { const b = await k(...a); if (clock >= sec(11)) b.at(-1).l = PX * 0.99; return b }
-  await runPaper({ maxMs: 60000 }); P.klines = k; assert.equal(rows()[0]?.how, 'stop')
+  clock = sec(-60); await setup(t => (t === sec(70) ? PX * 0.99 : PX)); await open(); P.sleep = async ms => { clock += ms; if (clock === sec(70)) clock += 500 }
+  await runPaper({ maxMs: 150000 }); assert.equal(rows()[0]?.how, 'stop'); assert.equal(rows()[0].amb, true)
 })
 await test('quello che è successo nel minuto prima dell\'entrata non conta', async () => {
   await setup(t => (t < T0 + 20000 ? PX * 0.99 : PX)); clock = sec(30); await open(); const r = await runPaper({ maxMs: 20000 }); assert.equal(r.end, 'tempo finito'); assert.ok(acc().pos)
@@ -192,7 +193,7 @@ await test('NESSUN ORDINE VERO: un giro completo con chiavi e LIVE_TRADING acces
   assert.ok(db.tables.wt_meta.every(r => r.key === 'pairs' || r.key.startsWith('liq:pv:')), 'scrive solo le sue righe: ' + db.tables.wt_meta.map(r => r.key))
 })
 await test('NESSUN ORDINE VERO: il codice della Prova non raggiunge le funzioni che inviano ordini', () => {
-  const PUBLIC = ['klines', 'positionTiers', 'fundingHistory', 'tradingPairs'], root = new URL('../', import.meta.url), seen = new Set()
+  const PUBLIC = ['klines', 'bookPrice', 'positionTiers', 'fundingHistory', 'tradingPairs'], root = new URL('../', import.meta.url), seen = new Set()
   const walk = url => {
     if (seen.has(url.href) || !existsSync(url)) return
     seen.add(url.href); const s = readFileSync(url, 'utf8')

@@ -119,7 +119,7 @@ export default function LiqGuide({ open }) {
         <ul className="list">
           <li><b>In attesa.</b> Lo stop resta quello del segnale, oltre il livello.</li>
           <li><b>Pareggio protetto.</b> Il pareggio netto è il prezzo d'entrata più le commissioni vere e lo slittamento medio. Quando il prezzo lo supera dello 0,10%, lo stop va lì.</li>
-          <li><b>Sto seguendo.</b> Lo stop segue il prezzo migliore a 1,5 volte la volatilità, tra 0,20% e 0,35%. Non torna mai indietro.</li>
+          <li><b>Sto seguendo.</b> Lo stop segue il prezzo migliore a una distanza dello 0,20%, che puoi cambiare in Regole. Non torna mai indietro. Sotto lo stop leggi a che prezzo comincerà a muoversi.</li>
           <li><b>Il target non chiude.</b> Quando viene raggiunto, lo stop si stringe a 0,15%.</li>
           <li><b>Prendi in mano.</b> L'app smette di spostare lo stop, che resta su Bitunix. Succede da solo, con un avviso, se cambi la posizione direttamente su Bitunix. Se però togli lo stop, l'app lo rimette.</li>
         </ul>

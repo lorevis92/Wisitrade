@@ -6,11 +6,11 @@ const Logo = () => <Link to="/" className="logo" aria-label="Wisi Trade"><b>WISI
 
 // Menu sempre visibile: in basso sul telefono (sotto il pollice), in alto sul computer
 export function Navbar({ pushOn }) {
-  const at = useLocation().pathname, on = at.startsWith('/impostazioni') ? 2 : at.startsWith('/liquidita') ? 1 : 0
+  const { pathname: at, search } = useLocation(), prova = at.startsWith('/liquidita') && new URLSearchParams(search).get('tab') === 'prova', on = at.startsWith('/impostazioni') ? 2 : at.startsWith('/liquidita') ? 1 : 0
   const items = [['/', 'chart', 'Strategia'], ['/liquidita', 'drop', 'Liquidità'], ['/impostazioni', 'gear', 'Impostazioni']]
   return (
     <>
-      <header className="nav"><div className="wrap nav-top"><Logo /></div></header>
+      <header className="nav"><div className="wrap nav-top"><Logo />{prova && <span className="pv-badge" role="note"><b>Prova</b> soldi finti</span>}</div></header>
       <Menu items={items} on={on} pushOn={pushOn} />
     </>
   )

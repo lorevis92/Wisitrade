@@ -1,5 +1,6 @@
 // Apertura e gestione delle posizioni della sezione Liquidità. I controlli veri sono sul server
 // (server/liquidity-orders.js), che ricalcola tutto al momento della conferma.
+import LiqMoves from './LiqMoves.jsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Sheet from './Sheet.jsx'
 import { useBackClose } from '../lib/backClose.js'
@@ -173,13 +174,14 @@ function OpenTrade({ t, fresh, onDone }) {
       </div>
       {t.perp !== LIQ_PERP && <p className="note">La sezione ora segue solo BTC: questa posizione resta gestita fino alla chiusura.</p>}
       {t.status !== 'open' ? <div className="warn bad">Ordine inviato, posizione non ancora riconosciuta: controlla su Bitunix.</div> : <>
-        <div className="pos-grid"><span>Entrata<br /><b className="mono">{fmtPrice(t.entry)}</b></span><span>Prezzo<br /><Px t={t} /></span><span>Stop<br /><b className="mono down">{fmtPrice(t.stop)}</b></span><span>Target<br /><b className="mono up">{fmtPrice(t.target)}</b></span></div>
+        <div className="pos-grid"><span>Entrata<br /><b className="mono">{fmtPrice(t.entry)}</b></span><span>Prezzo<br /><Px t={t} /></span><span>Stop<br /><b className="mono down">{fmtPrice(t.stop)}</b>{t.rise > 0 && !t.hand && <small className="liq-rise">{t.phase === 'attesa' ? 'al pareggio' : t.side > 0 ? 'sale' : 'scende'} da {fmtPrice(t.rise)}</small>}</span><span>Target<br /><b className="mono up">{fmtPrice(t.target)}</b></span></div>
         {t.rule && <>
           <div className={`liq-phase ${t.hand ? 'hand' : t.phase}`} role="status"><b>{t.hand ? 'In mano a te' : PHASES[t.phase]}</b><small>{t.hand ? (t.hand.by === 'bitunix' ? `Su Bitunix ${t.hand.why}. L'app non sposta più lo stop.` : 'L\'app non sposta più lo stop: decidi tu.') : t.phase === 'attesa' ? `Lo stop va al pareggio (${fmtPrice(t.be)}) quando il prezzo lo supera dello ${fmtUsd(t.rule.beMargin)}%.` : t.phase === 'pareggio' ? 'Da qui, costi compresi, non dovresti più perdere.' : 'Lo stop segue il prezzo migliore e non torna indietro.'}</small></div>
           <div className="kv"><span className="sec">Profitto bloccato</span><span className={`mono ${t.locked > 0 ? 'up' : ''}`}>{t.locked === null ? 'ancora niente' : `${fmtSigned(t.locked)} USDT`}</span></div>
           <div className="kv"><span className="sec">Cashback stimato, a parte</span><span className="mono">{fmtUsd(t.cashback)} USDT</span></div>
           {!t.hand && fresh === false && <div className="warn bad">Il controllo ogni secondo è fermo: intanto protegge lo stop su Bitunix. Lo sto facendo ripartire.</div>}
         </>}
+        <LiqMoves t={t} />
         {t.slCheck?.state !== 'ok' && <div className="warn bad">Stop non verificato sull'ultimo controllo: guardalo su Bitunix.</div>}
         {edit && <div className="liq-fields">
           <label className="field"><span className="lab">Nuovo stop (solo più vicino)</span><input inputMode="decimal" value={stop} placeholder={String(t.stop)} onChange={e => setStop(e.target.value)} /></label>

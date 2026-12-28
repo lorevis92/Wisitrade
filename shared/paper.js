@@ -1,7 +1,7 @@
 // «Prova» di Liquidità: conto finto da 2000 USDT su BTC. Qui stanno tutti i calcoli (entrata, stop, funding, liquidazione, statistiche),
 // usati dal server (server/liquidity-paper.js) e dalla pagina (src/components/LiqProva.jsx). Nessuna rete, nessun ordine.
 // Regole dell'uscita: le stesse del Reale (followStep, bePrice in shared/liquidity.js), senza target e quindi senza la stretta finale.
-import { FEE, SLIP, CASHBACK, bePrice, followStep, exitPhase } from './liquidity.js'
+import { FEE, SLIP, CASHBACK, bePrice, followTicks, addLag, riseAt, exitPhase } from './liquidity.js'
 import { liqPriceOf, tierFor } from './opening.js'
 
 export const PAPER_START = 2000
@@ -40,10 +40,17 @@ export function paperQuote({ side, lev, margin }, m) {
   return { side, lev: L, entry, stop, qty, notional, margin: used, advice, feeIn, fees: feeIn + qty * out * f, liq, loss, lossPct: m.balance > 0 ? loss / m.balance * 100 : null, be: bePrice(side, entry, FEE, m.slip), maxLev, over: risk > 0 && loss > risk * 1.05, blocks }
 }
 
-// Posizione nuova da un conto dei numeri. bar = candela da 1 minuto in corso all'entrata: quello che è successo prima non conta
-export function paperOpen(q, { id, now, rule, dec, slip, bar, src, sig = null, why = null }) {
+const minOf = t => Math.floor(t / M1) * M1
+// Minuti ancora da confrontare con la candela di Bitunix, che arriva solo a minuto chiuso: h e l = estremi visti dal controllo, s = stop
+// all'inizio, skip = minuto dell'entrata o di uno stop spostato da me (quello che è successo prima non conta)
+export function minsOf(t) {
+  if (!t.mins?.length) { t.mins = [{ t: t.bar?.t ?? minOf(t.at), h: null, l: null, s: t.stop, skip: true }]; delete t.bar }
+  return t.mins
+}
+// Posizione nuova da un conto dei numeri
+export function paperOpen(q, { id, now, rule, dec, slip, src, sig = null, why = null }) {
   const t = { id, side: q.side, lev: q.lev, qty: q.qty, margin: q.margin, entry: q.entry, stop: q.stop, stop0: q.stop, why, liq: q.liq, be: q.be, slip, rule, dec, feeIn: q.feeIn, fund: 0, fundT: now,
-    openedAt: now, at: now, bar: { t: bar.t, h: bar.h, l: bar.l }, auto: { on: false, best: null, stop: q.stop }, manual: null, moves: [], moved: 0, widened: false, beAt: null, maxP: q.entry, src, sig, gaps: 0 }
+    openedAt: now, at: now, mins: [{ t: minOf(now), h: null, l: null, s: q.stop, skip: true }], lag: null, auto: { on: false, best: null, stop: q.stop }, manual: null, moves: [], moved: 0, widened: false, beAt: null, maxP: q.entry, src, sig, gaps: 0 }
   t.risk = -netAt(t, t.stop0)
   return t
 }
@@ -53,7 +60,8 @@ export const HOW_NAME = { stop: 'Stop', pareggio: 'Pareggio', seguito: 'Seguito'
 export const paperPhase = t => exitPhase({ side: t.side, stop: t.stop, be: t.be })
 
 // Trade chiuso, in forma da storico. px = prezzo che ha fatto scattare l'uscita, prima dello slittamento
-export function paperClose(t, px, how, at, slip = t.slip) {
+// hit = ora in cui il prezzo ha toccato lo stop (solo se nota), per il ritardo della chiusura
+export function paperClose(t, px, how, at, slip = t.slip, hit = null) {
   let exit = fillOut(t.side, px, slip), feeOut = exit * t.qty * f, liqd = how === 'liquidato'
   if (!liqd && t.liq && t.side * (exit - t.liq) <= 0) liqd = true
   const gross0 = t.side * ((liqd ? t.liq : exit) - t.entry) * t.qty
@@ -62,52 +70,88 @@ export function paperClose(t, px, how, at, slip = t.slip) {
   const fees = t.feeIn + feeOut, pnl = gross0 - fees + t.fund
   return { id: t.id, side: t.side, lev: t.lev, qty: t.qty, margin: t.margin, entry: t.entry, exit, stop0: t.stop0, stop: t.stop, how: liqd ? 'liquidato' : how, openedAt: t.openedAt, closedAt: at,
     gross: gross0, fees, fund: t.fund, pnl, risk: t.risk, R: t.risk > 0 ? pnl / t.risk : null, cash: (t.feeIn + (liqd ? 0 : feeOut)) * CASHBACK / 100,
-    src: t.src, sig: t.sig, moved: t.moved, widened: t.widened, be: !!t.beAt, maxP: t.maxP, maxGain: Math.max(0, netAt(t, t.maxP)), amb: !!t.amb, gaps: t.gaps }
+    src: t.src, sig: t.sig, moved: t.moved, widened: t.widened, be: !!t.beAt, maxP: t.maxP, maxGain: Math.max(0, netAt(t, t.maxP)), amb: !!t.amb, gaps: t.gaps, hitAt: hit, moves: t.moves, lag: t.lag || null }
 }
 
-// Stop automatico calcolato a questo prezzo; diventa quello vero solo se lo stop non è in mano a me
-function follow(t, price, atr, now) {
-  const { side, rule, dec } = t, r = followStep({ side, be: t.be, exit: rule }, t.auto, price, atr)
-  t.auto.on = r.on; t.auto.best = r.best
-  if (r.on && !t.beAt) t.beAt = now
-  if (r.want !== null) {
-    const k = 10 ** dec, w = roundP(side > 0 ? Math.ceil(r.want * k - 1e-6) / k : Math.floor(r.want * k + 1e-6) / k, dec) // arrotondato dal lato che protegge
-    if (side * (w - t.auto.stop) / price * 100 >= rule.stopStep) t.auto.stop = w
-  }
-  if (!t.manual) t.stop = t.auto.stop
+// Stop automatico calcolato con i prezzi arrivati; diventa quello vero solo se lo stop non è in mano a me
+function follow(t, ticks, atr, now) {
+  const r = followTicks({ side: t.side, be: t.be, exit: t.rule, stop: t.auto.stop, dec: t.dec }, t.auto, ticks, atr)
+  t.auto.on = r.st.on; t.auto.best = r.st.best
+  if (r.st.on && !t.beAt) t.beAt = now
+  if (r.w !== null) t.auto.stop = r.w
+  if (t.manual || t.stop === t.auto.stop) return
+  const m = { at: now, cross: r.cross, est: r.est, ...(r.poll ? { poll: true } : {}), from: t.stop, to: t.auto.stop, by: 'app' }
+  t.moves = [...t.moves, m].slice(-40); t.lag = addLag(t.lag, m); t.stop = t.auto.stop
 }
 function payFunding(t, list, until) {
   for (const x of list) if (x.t > t.fundT && x.t <= until) { t.fund -= t.side * t.qty * x.mark * x.rate / 100; t.fundT = x.t }
 }
-// Fa avanzare la posizione (la modifica) con le candele da 1 minuto lette adesso, compresa quella in corso.
-//  - normale: conta l'ultimo prezzo; massimi e minimi NUOVI rispetto alla lettura di prima dicono se lo stop è stato toccato tra due letture;
-//  - gap (controllo rimasto fermo): ogni candela al peggio, prima lo stop e poi il guadagno, come nello storico dei segnali.
+const fresh = (side, m, b) => { const h = m?.h == null || b.h > m.h ? b.h : null, l = m?.l == null || b.l < m.l ? b.l : null; return side > 0 ? { bad: l, fav: h } : { bad: h, fav: l } }
+
+// Un giro del controllo (modifica la posizione). ticks = [{ p, t, est }] = tutti i prezzi arrivati dall'ultimo giro, in ordine; l'ultimo è quello di adesso.
+//  - lo stop in vigore scatta se uno qualsiasi lo ha toccato, anche solo per un attimo;
+//  - lo stop nuovo tiene conto di tutti; se il prezzo di adesso è già tornato oltre, si chiude subito a questo prezzo.
 // atr = funzione(istante) → ATR in %. funding = [{ t, rate, mark }]. Restituisce il trade chiuso, o null.
-export function paperStep(t, bars, { atr, funding = [], now, gap = now - t.at > GAP_MS }) {
-  const { side } = t, list = bars.filter(b => b.t >= t.bar.t)
-  if (gap) t.gaps++
-  for (const b of list) {
-    const same = b.t === t.bar.t, h = !same || b.h > t.bar.h ? b.h : null, l = !same || b.l < t.bar.l ? b.l : null, bad = side > 0 ? l : h, fav = side > 0 ? h : l
-    const hit = p => bad !== null && side * (bad - p) <= 0, at = Math.min(now, gap ? b.t + M1 : now)
-    payFunding(t, funding, b.t)
-    if (!same && t.liq && side * (b.o - t.liq) <= 0) return paperClose(t, b.o, 'liquidato', at)
-    if (hit(t.stop)) return paperClose(t, !same && side * (b.o - t.stop) < 0 ? b.o : t.stop, HOW[paperPhase(t)], at)
-    if (fav !== null && side * (fav - t.maxP) > 0) t.maxP = fav
-    if (gap && fav !== null) {
-      const was = t.stop
-      follow(t, fav, atr(b.t), at)
-      if (t.stop !== was && hit(t.stop)) { t.amb = true; return paperClose(t, t.stop, HOW[paperPhase(t)], at) }
-    }
-    t.bar = { t: b.t, h: b.h, l: b.l }
-  }
-  const last = list.at(-1)
-  if (!last) return null
+export function paperTick(t, ticks, { atr, funding = [], now }) {
+  const { side } = t, mins = minsOf(t), s0 = t.stop, late = now - t.at > 3000
   t.at = now
   payFunding(t, funding, now)
-  if (side * (last.c - t.stop) <= 0) return paperClose(t, t.stop, HOW[paperPhase(t)], now)
-  follow(t, last.c, atr(now), now)
-  return null
+  for (const k of ticks) {
+    if (!k.est) {
+      const m = minOf(k.t)
+      if (m > mins.at(-1).t) { mins.push({ t: m, h: null, l: null, s: s0, skip: false }); if (mins.length > 12) mins.shift() }
+      const x = mins.find(y => y.t === m)
+      if (x) { x.h = Math.max(x.h ?? k.p, k.p); x.l = Math.min(x.l ?? k.p, k.p) }
+      if (t.liq && side * (k.p - t.liq) <= 0) return paperClose(t, k.p, 'liquidato', now)
+      // prezzo d'uscita: il primo scambio allo stop o oltre (flusso, k.x); letto a richiesta vale lo stop, o quel prezzo se è passato più tempo
+      if (side * (k.p - t.stop) <= 0) return paperClose(t, k.x || late ? k.p : t.stop, HOW[paperPhase(t)], now, t.slip, k.x ? k.t : null)
+    }
+    if (side * (k.p - t.maxP) > 0) t.maxP = k.p
+  }
+  if (!ticks.length) return null
+  follow(t, ticks, atr(now), now)
+  const last = ticks.at(-1)
+  return !last.est && side * (last.p - t.stop) <= 0 ? paperClose(t, last.p, HOW[paperPhase(t)], now, t.slip, last.x ? last.t : null) : null
 }
+// Minuti chiusi confrontati con le candele di Bitunix: quello che il controllo non ha visto. Restituisce { closed, ticks }: il trade chiuso se lo
+// stop era stato toccato, altrimenti i prezzi favorevoli sfuggiti, da passare a paperTick prima di quelli di adesso.
+export function paperCheck(t, bars, now) {
+  const { side } = t, cur = minOf(now), ticks = []
+  for (const m of minsOf(t).filter(x => x.t < cur)) {
+    const b = bars.find(x => x.t === m.t)
+    if (!b) continue
+    t.mins = t.mins.filter(x => x !== m)
+    if (!t.mins.length) t.mins = [{ t: cur, h: null, l: null, s: t.stop, skip: false }]
+    if (m.skip) continue
+    const { bad, fav } = fresh(side, m, b)
+    if (bad !== null && side * (bad - m.s) <= 0) { t.amb = true; return { closed: paperClose({ ...t, stop: m.s }, m.s, HOW[paperPhase({ ...t, stop: m.s })], Math.min(now, b.t + M1)), ticks } }
+    if (fav !== null) ticks.push({ p: fav, t: b.t + M1, est: true })
+  }
+  return { closed: null, ticks }
+}
+// Controllo rimasto fermo: si recupera con le candele da 1 minuto chiuse, ognuna al peggio (prima lo stop, poi il guadagno), come nello storico dei segnali
+export function paperStep(t, bars, { atr, funding = [], now }) {
+  const { side } = t, mins = minsOf(t), list = bars.filter(b => b.t >= mins[0].t)
+  t.gaps++
+  for (const b of list) {
+    const m = mins.find(x => x.t === b.t), { bad, fav } = fresh(side, m, b), hit = p => bad !== null && side * (bad - p) <= 0, at = Math.min(now, b.t + M1)
+    payFunding(t, funding, b.t)
+    if (!m && t.liq && side * (b.o - t.liq) <= 0) return paperClose(t, b.o, 'liquidato', at)
+    if (hit(t.stop)) return paperClose(t, !m && side * (b.o - t.stop) < 0 ? b.o : t.stop, HOW[paperPhase(t)], at)
+    if (fav === null || m?.skip) continue
+    if (side * (fav - t.maxP) > 0) t.maxP = fav
+    const was = t.stop
+    follow(t, [{ p: fav, t: at, est: true }], atr(b.t), at)
+    if (t.stop !== was && hit(t.stop)) { t.amb = true; return paperClose(t, t.stop, HOW[paperPhase(t)], at) }
+  }
+  t.at = now
+  const last = list.at(-1)
+  if (!last) return null
+  t.mins = [{ t: last.t + M1, h: null, l: null, s: t.stop, skip: false }]
+  return side * (last.c - t.stop) <= 0 ? paperClose(t, t.stop, HOW[paperPhase(t)], now) : null
+}
+// prezzo a cui lo stop comincerà a muoversi; null se lo stop è in mano a me
+export const paperRise = (t, atr) => (t.manual ? null : riseAt({ side: t.side, be: t.be, exit: t.rule, stop: t.stop, on: t.auto.on }, atr))
 
 // Stop trascinato da me: può anche allontanarsi, mai oltre il prezzo o la liquidazione. Restituisce il motivo se non si può
 export function paperMove(t, p, price, now) {
@@ -118,6 +162,7 @@ export function paperMove(t, p, price, now) {
   if (t.side * (stop - t.stop) < 0) t.widened = true
   t.moves = [...t.moves, { at: now, from: t.stop, to: stop }].slice(-30)
   t.moved++; t.manual = { at: now }; t.stop = stop
+  minsOf(t).forEach(m => { m.skip = true })
   return null
 }
 // Di nuovo automatico: vale il più favorevole tra il mio stop e quello calcolato
@@ -125,9 +170,12 @@ export function paperAuto(t, price, atr, now) {
   const { side } = t, mine = t.stop
   // il prezzo ha già passato lo stop calcolato: non si chiude per questo, il calcolo riparte da adesso
   if (side * (price - t.auto.stop) <= 0) t.auto = { on: false, best: null, stop: side * (price - t.stop0) > 0 ? t.stop0 : mine }
-  follow(t, price, atr, now)
+  t.manual ||= { at: now }
+  follow(t, [{ p: price, t: now }], atr, now)
   if (side * (mine - t.auto.stop) > 0) t.auto.stop = mine
   t.manual = null; t.stop = t.auto.stop
+  if (t.stop !== mine) t.moves = [...t.moves, { at: now, from: mine, to: t.stop, by: 'auto' }].slice(-40)
+  minsOf(t).forEach(m => { m.skip = true })
 }
 
 // ---------- Statistiche ----------

@@ -56,6 +56,11 @@ export async function klinesBack(symbol, interval, total, { endTime } = {}) {
   return out.slice(-total)
 }
 
+// Prezzo di adesso dal book (metà tra miglior acquisto e vendita): è in tempo reale, mentre l'ultimo prezzo di `tickers` può avere 1–3 secondi
+export async function bookPrice(symbol) {
+  const d = await getJson(`/api/v1/futures/market/depth?symbol=${symbol}&limit=1`, { timeout: 4000 }), a = +d?.asks?.[0]?.[0], b = +d?.bids?.[0]?.[0]
+  return a > 0 && b > 0 ? (a + b) / 2 : null
+}
 export async function tickers(symbols) {
   const out = {}
   for (let i = 0; i < symbols.length; i += 40) {

@@ -11,12 +11,12 @@ import { asLiq, usaBusy, cleanSlots } from './rate.js'
 import { F, followState, STALE } from './liquidity-follow.js'
 import { autoSignal, autoTick, getAuto } from './liquidity-auto.js'
 import { replaySignals, replayMap, replayOf } from './liquidity-replay.js'
-import { P as PV, paperGhosts } from './liquidity-paper.js'
+import { P as PV, paperGhosts, rulePaper } from './liquidity-paper.js'
 import { nyInfo } from './session.js'
 import { ASSET_MAP } from '../shared/assets.js'
 import { isTradingDay } from '../shared/opening.js'
-import { advance, atrOf, cleanWatch, cleanLiqSettings, followOutcome, settleSignal, wantsSignal, cashbackR, rangeInfo, inScope, LIQ_PERP, LIQ_TF, TF_MS, KINDS, ADVICE, WATCH_DEFAULTS } from '../shared/liquidity.js'
-import { D as O, guard, tradesView, getLiqSettings, apiBlocked, ordersAllowed, exitSlip, LiqError } from './liquidity-orders.js'
+import { advance, atrOf, cleanWatch, cleanLiqSettings, followOutcome, settleSignal, wantsSignal, cashbackR, exitOf, rangeInfo, inScope, LIQ_PERP, LIQ_TF, TF_MS, KINDS, ADVICE, WATCH_DEFAULTS } from '../shared/liquidity.js'
+import { D as O, guard, tradesView, ruleTrades, getLiqSettings, apiBlocked, ordersAllowed, exitSlip, LiqError } from './liquidity-orders.js'
 
 const WATCH = 'liq:watch', STATE = 'liq:state:', SIG = 'liq:sig:', LOCK = 'liq:lock'
 const BARS = 400
@@ -154,6 +154,7 @@ F.atr = async perp => {
   return x.v
 }
 
+O.atr = p => F.atr(p)
 // La Prova (conto finto) riusa zone, ATR, slittamento misurato e notifiche; non conosce nessuna funzione che invia ordini
 Object.assign(PV, { context: O.context, atr: p => F.atr(p), slip: () => exitSlip(), notify: p => pushAll([{ ...p, url: '/liquidita?tab=prova' }]) })
 
@@ -295,6 +296,12 @@ export async function setWatch(watch) {
   const w = cleanWatch(watch || {}, (await getWatch())[LIQ_PERP])
   await setMeta(WATCH, { ...((await getMeta(WATCH)) || {}), [LIQ_PERP]: w })
   return { watch: w }
+}
+// valori dell'uscita salvati, applicati anche alle posizioni aperte (Reale e Prova): solo se Lorenzo lo conferma in Regole
+export async function applyExit() {
+  const rule = exitOf(await getLiqSettings()), [live, paper] = await Promise.all([ruleTrades(rule), rulePaper(rule)])
+  if (live.busy) throw new LiqError('Una posizione del Reale era occupata e tiene i valori di prima: riprova', 409)
+  return { live: live.n, paper }
 }
 export async function saveLiqSettings(x) {
   const s = cleanLiqSettings({ ...(await getLiqSettings()), ...x })

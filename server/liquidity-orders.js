@@ -24,7 +24,7 @@ import { bitunix } from './exchanges/bitunix.js'
 import { ASSET_MAP } from '../shared/assets.js'
 import { settingsFor, isTradingDay, tierFor, liqPriceOf } from '../shared/opening.js'
 import { ENTRY_UNTIL } from '../shared/engine.js'
-import { cleanLiqSettings, planFor, netRR, settleSignal, exitOf, bePrice, exitPhase, CASHBACK, FEE, SLIP, KINDS, ADVICE, LIQ_PERP, upnlOf } from '../shared/liquidity.js'
+import { cleanLiqSettings, planFor, netRR, settleSignal, exitOf, bePrice, exitPhase, riseAt, addLag, CASHBACK, FEE, SLIP, KINDS, ADVICE, LIQ_PERP, upnlOf } from '../shared/liquidity.js'
 
 export class LiqError extends Error { constructor(msg, status = 400, extra = {}) { super(msg); this.status = status; this.extra = extra } }
 export const LIQ_PREFIX = 'wl'
@@ -35,7 +35,7 @@ const LIQ_FEE = 0.1 // commissione di liquidazione stimata, come nella strategia
 export const D = {
   only: LIQ_PERP, // unico titolo su cui si apre; le posizioni già aperte su altri titoli si gestiscono fino alla chiusura
   bx, getPairs, getMeta, setMeta, now: () => Date.now(), wait: ms => new Promise(r => setTimeout(r, ms)), nyInfo: () => nyInfo(),
-  autoStops: null, context: null, notify: async () => {}, // da server/liquidity.js: zone del titolo e notifiche
+  autoStops: null, context: null, atr: async () => null, notify: async () => {}, // da server/liquidity.js: zone del titolo e notifiche
   insert: async (key, value) => !(await db().from('wt_meta').insert({ key, value })).error,
   remove: key => q(db().from('wt_meta').delete().eq('key', key)),
   listTrades: async () => (await q(db().from('wt_meta').select('key, value').like('key', `${TR}%`).order('key', { ascending: false }).limit(400))).map(r => r.value).filter(Boolean),
@@ -463,7 +463,8 @@ export async function watchPos(t, pos) {
   if (was !== JSON.stringify([t.stop, t.slId, 'ok', t.be, t.unread]) || legs.placed) { t.slCheck = { at: D.now(), state: 'ok', sl: legs.sl, tp: legs.tp }; await save(t) }
 }
 // Alza (long) o abbassa (short) lo stop: si modifica quello esistente e si rilegge. Se non riesce vale quello di prima e si riprova subito.
-export async function raiseStop(id, want, price0) {
+// cross = { cross, est }: ora in cui il prezzo ha superato la soglia, salvata con lo spostamento
+export async function raiseStop(id, want, price0, cross = null) {
   const t = await getTrade(id)
   if (!t || !managed(t) || t.side * (want - t.stop) <= 0) return { skip: true }
   const from = t.stop, phase0 = exitPhase(t)
@@ -487,7 +488,8 @@ export async function raiseStop(id, want, price0) {
     t.slId = sl.id
     if (same(sl.sl, want)) {
       t.stop = sl.sl; t.slCheck = { at: D.now(), state: 'ok', sl: sl.sl, tp: null }
-      t.moves = [...(t.moves || []), { at: D.now(), from: { stop: from }, to: { stop: t.stop }, by: 'app' }].slice(-40)
+      const mv = { at: D.now(), ...cross, from: { stop: from }, to: { stop: t.stop }, by: 'app' }
+      t.moves = [...(t.moves || []), mv].slice(-40); t.lag = addLag(t.lag, mv)
       await save(t)
       if (phase0 === 'attesa') await D.notify({ title: `${short(t.perp)}: pareggio protetto`, body: `Stop portato a ${t.stop}: da qui, commissioni comprese, non dovresti più perdere. Lo stop ora segue il prezzo.`, tag: `liqbe-${t.id}`, perp: t.perp })
       return { ok: true }
@@ -563,14 +565,25 @@ export async function guard() {
   return out
 }
 
+// valori dell'uscita cambiati in Regole, applicati anche alle posizioni aperte: lo stop non torna indietro (raiseStop accetta solo stop più vicini)
+export async function ruleTrades(rule) {
+  const out = { n: 0, busy: 0 }
+  for (const x of (await D.openTrades()).filter(managed)) {
+    const r = await withOp(x.id, async () => { const t = await getTrade(x.id); if (!t || !managed(t)) return {}; t.rule = rule; await save(t); return { ok: true } }, 8000)
+    if (r?.ok) out.n++; else if (r?.busy) out.busy++
+  }
+  return out
+}
 // Posizioni aperte con prezzo e risultato attuali, e storico
 export async function tradesView(prices = {}) {
-  const all = await D.listTrades(), s = await getLiqSettings()
+  const all = await D.listTrades(), s = await getLiqSettings(), rise = {}
+  // prezzo a cui lo stop comincerà a muoversi
+  for (const t of all.filter(t => t.status === 'open' && managed(t) && t.be)) { const [fx, atr] = await Promise.all([D.getMeta(`liq:fx:${t.id}`).catch(() => null), D.atr(t.perp).catch(() => null)]); rise[t.id] = riseAt({ side: t.side, be: t.be, exit: t.rule, stop: t.stop, on: fx?.on, tight: fx?.tight }, atr) }
   const open = all.filter(t => ['open', 'unknown', 'sending'].includes(t.status)).map(t => {
     const px = prices[t.perp] ?? null
     const fees = p => t.qty * (t.entry + p) * (t.feePct || FEE) / 100, ph = t.rule && t.be ? exitPhase(t) : null
     // profitto bloccato = quanto resta se scatta lo stop di adesso, tolte commissioni e slittamento; cashback solo come stima a parte
-    return { ...t, tries: undefined, phase: ph, locked: ph && ph !== 'attesa' ? t.side * (t.stop - t.entry) * t.qty - fees(t.stop) - t.qty * t.stop * (t.slip || 0) / 100 : null, cashback: fees(px || t.entry) * CASHBACK / 100, price: px, upnl: upnlOf(t, px) }
+    return { ...t, tries: undefined, rise: rise[t.id] ?? null, phase: ph, locked: ph && ph !== 'attesa' ? t.side * (t.stop - t.entry) * t.qty - fees(t.stop) - t.qty * t.stop * (t.slip || 0) / 100 : null, cashback: fees(px || t.entry) * CASHBACK / 100, price: px, upnl: upnlOf(t, px) }
   })
   return { open, closed: all.filter(t => t.status === 'closed').slice(0, 200), day: dayStats(all, s, D.now()) }
 }
