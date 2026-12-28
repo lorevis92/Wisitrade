@@ -19,7 +19,7 @@ async function setup({ metas = {}, bx = {} } = {}) {
   ex = fakeBitunix({ prices: { BTCUSDT: 10000, NVDAUSDT: 10000 }, available: 1000, ...bx }); ex.clock = () => clock
   db = fakeDb({ wt_meta: [{ key: 'pairs', value: { at: Date.now(), list: [pair('BTCUSDT'), pair('NVDAUSDT')] } }, ...Object.entries(metas).map(([key, value]) => ({ key, value }))], wt_accounts: [], wt_positions: [], wt_subs: [] })
   __setDb(db.client); globalThis.fetch = async (u, i) => (await hooks.fetch?.(u, i)) || ex.fetch(u, i); notes = []
-  D.now = () => clock; D.wait = async () => {}; D.notify = async p => { notes.push(p) }; D.nyInfo = () => ({ date: '2026-12-22', minutes: 700, isWeekday: true }); D.context = async () => null
+  D.only = null; D.now = () => clock; D.wait = async () => {}; D.notify = async p => { notes.push(p) }; D.nyInfo = () => ({ date: '2026-12-22', minutes: 700, isWeekday: true }); D.context = async () => null
   D.getPairs = async () => [pair('BTCUSDT'), pair('NVDAUSDT')]
   F.atr = async () => 0.2; F.busy = async () => false; F.sleep = async ms => { clock += ms; await hooks.tick?.() }
   Object.assign(R, { now: () => clock, sleep: F.sleep, busy: async () => false, take: async () => true })

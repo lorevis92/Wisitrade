@@ -10,6 +10,8 @@
 //  view    { from, to } in ms o null = ultime candele; viewKey diverso = vista nuova
 //  reveal  istante da tenere in vista (cambia solo se non si vede già)
 //  now     linea del prezzo attuale (false per le giornate finite)
+//  feed    flusso in tempo reale (lib/liveFeed.js), solo Liquidità: muove candela in corso e linea del prezzo dentro lo stesso grafico,
+//          senza passare da React, e scrive sotto il prezzo quanto manca alla prossima candela. Senza feed non cambia niente.
 //  onDot(dot) segnale toccato · onPick(prezzo) con picking attivo
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createChart, CandlestickSeries, HistogramSeries, LineStyle, CrosshairMode } from 'lightweight-charts'
@@ -17,6 +19,7 @@ import Icon from './Icon.jsx'
 import { attachTip } from './chartTip.js'
 import { useBackClose } from '../lib/backClose.js'
 import { C, FONT, rgba } from '../lib/theme.js'
+import { mergeBars, countdown } from '../lib/liveFeed.js'
 
 const tz = t => Math.floor(t / 1000) - new Date(t).getTimezoneOffset() * 60
 const VISIBLE = 90, DOUBLE_TAP = 320, TOUCH_R = 26, MOUSE_R = 14
@@ -85,15 +88,20 @@ function layerPrimitive(a) {
     },
   })
   const back = { zOrder: () => 'bottom', renderer: () => draw('back') }, front = { zOrder: () => 'top', renderer: () => draw('front') }
-  return { attached(p) { request = p.requestUpdate }, detached() { request = null }, updateAllViews() {}, paneViews: () => [back, front], redraw: () => request?.() }
+  // prezzo in tempo reale e, sotto, il tempo alla prossima candela: posizione fissa, così le altre etichette si spostano e non li separano
+  const nowY = () => (a.shown > 0 ? a.candles.priceToCoordinate(a.shown) : null)
+  const seen = () => { const y = nowY(); return y !== null && y > 0 && y < (a.chart?.panes()[0]?.getHeight() || 0) }
+  const label = (dy, text) => { const y = () => (nowY() ?? -1000) + dy; return { coordinate: y, fixedCoordinate: y, text, textColor: () => C.ink, backColor: () => C.gold, visible: () => seen() && !!text(), tickVisible: () => false } }
+  const none = [], live = [label(0, () => (a.shown > 0 ? a.shown.toFixed(a.dec) : '')), label(16, () => a.clock || '')]
+  return { priceAxisViews: () => (a.feed ? live : none), attached(p) { request = p.requestUpdate }, detached() { request = null }, updateAllViews() {}, paneViews: () => [back, front], redraw: () => request?.() }
 }
 
-export default function ChartFrame({ bars, dec = 2, volume = false, layer = null, lines = null, view = null, viewKey = '', reveal = null, onDot = null, onPick = null, picking = false, tip = false, now = true, tools = null, lifted = false, label = 'Grafico', empty = null }) {
+export default function ChartFrame({ bars, dec = 2, volume = false, layer = null, lines = null, view = null, viewKey = '', reveal = null, onDot = null, onPick = null, picking = false, tip = false, now = true, tools = null, feed = null, lifted = false, label = 'Grafico', empty = null }) {
   const box = useRef(null), host = useRef(null), edges = useRef(null), api = useRef({})
   const [touched, setTouched] = useState(false), [full, setFull] = useState(false), [custom, setCustom] = useState(false)
   const active = touched || full || picking
   const has = !!bars?.length
-  Object.assign(api.current, { onDot, onPick, picking, active, view, tipOn: tip })
+  Object.assign(api.current, { feed, onDot, onPick, picking, active, view, tipOn: tip })
   useBackClose(full, () => setFull(false))
 
   // ---------- creazione: una volta sola ----------
@@ -223,25 +231,56 @@ export default function ChartFrame({ bars, dec = 2, volume = false, layer = null
   useEffect(() => {
     const a = api.current
     if (!a.chart || !has) return
-    const old = a.bars, n = old?.length || 0
+    const old = a.bars, n = old?.length || 0, src = feed ? mergeBars(bars, feed.snapshot().bar) : bars
     const bar = b => ({ time: tz(b.t), open: b.o, high: b.h, low: b.l, close: b.c }), vb = b => ({ time: tz(b.t), value: b.v || 0, color: rgba(b.c >= b.o ? C.long : C.short, 0.28) })
-    let tail = n && bars[0].t === old[0].t && bars.length >= n && bars.length <= n + 3 && bars[n - 1].t === old[n - 1].t
-    for (let i = Math.max(0, n - 6); tail && i < n - 1; i++) if (!same(old[i], bars[i])) tail = false
+    let tail = n && src[0].t === old[0].t && src.length >= n && src.length <= n + 3 && src[n - 1].t === old[n - 1].t
+    for (let i = Math.max(0, n - 6); tail && i < n - 1; i++) if (!same(old[i], src[i])) tail = false
     a.dec = dec
     if (a.decSet !== dec) { a.candles.applyOptions({ priceFormat: { type: 'price', precision: dec, minMove: Number((10 ** -dec).toFixed(dec)) } }); a.decSet = dec }
-    a.bars = bars
-    if (tail) for (let i = n - 1; i < bars.length; i++) { a.candles.update(bar(bars[i])); a.vol?.update(vb(bars[i])) }
+    a.bars = src
+    if (feed) a.shown = src.at(-1).c
+    if (tail) for (let i = n - 1; i < src.length; i++) { a.candles.update(bar(src[i])); a.vol?.update(vb(src[i])) }
     else {
       const r = n && a.fitted === viewKey ? a.chart.timeScale().getVisibleLogicalRange() : null
       // finestra di candele scorsa in avanti: a vista spostata dall'utente si resta sulle stesse candele, altrimenti si segue l'ultima
-      const slip = r && a.time ? indexOf(bars, old[Math.min(n - 1, Math.max(0, Math.round(r.to)))].t) - Math.min(n - 1, Math.max(0, Math.round(r.to))) : 0
+      const slip = r && a.time ? indexOf(src, old[Math.min(n - 1, Math.max(0, Math.round(r.to)))].t) - Math.min(n - 1, Math.max(0, Math.round(r.to))) : r && feed ? src.length - n : 0
       a.userAt = 0
-      a.candles.setData(bars.map(bar)); a.vol?.setData(bars.map(vb))
+      a.candles.setData(src.map(bar)); a.vol?.setData(src.map(vb))
       if (r) a.chart.timeScale().setVisibleLogicalRange({ from: r.from + slip, to: r.to + slip })
     }
     if (a.fitted !== viewKey) { a.fitted = viewKey; a.auto() }
     a.prim.redraw(); a.place()
   }, [bars, dec, viewKey, has])
+
+  // ---------- tempo reale: candela in corso, linea del prezzo e conto alla rovescia, senza ridisegnare la pagina ----------
+  useEffect(() => {
+    if (!feed || !has) return
+    const a = api.current, quiet = matchMedia('(prefers-reduced-motion: reduce)').matches
+    let raf = 0, timer = 0
+    const put = (b, c) => a.candles.update({ time: tz(b.t), open: b.o, high: b.h, low: b.l, close: Math.min(b.h, Math.max(b.l, c)) })
+    const show = c => { a.shown = c; put(a.bars.at(-1), c); a.priceLines.get('_ora')?.applyOptions({ price: c }) }
+    const onLive = s => {
+      if (!a.chart || !a.bars?.length || !s?.bar) return
+      const old = a.bars, next = mergeBars(old, s.bar)
+      if (next === old) return
+      cancelAnimationFrame(raf)
+      if (next.length > old.length) put(old.at(-1), old.at(-1).c) // la candela finita resta alla sua chiusura
+      const from = a.shown ?? old.at(-1).c, b = next.at(-1), to = b.c, t0 = performance.now()
+      a.bars = next
+      const step = t => {
+        if (!a.chart) return
+        const k = quiet ? 1 : Math.min(1, Math.max(0, (t - t0) / 300))
+        show(k === 1 ? to : from + (to - from) * (1 - (1 - k) ** 3))
+        if (k < 1) raf = requestAnimationFrame(step)
+        else { a.vol?.update({ time: tz(b.t), value: b.v || 0, color: rgba(b.c >= b.o ? C.long : C.short, 0.28) }); a.lines = a.lines?.map(l => (l.id === '_ora' ? { ...l, price: to } : l)); a.place() }
+      }
+      raf = requestAnimationFrame(step)
+    }
+    const beat = () => { a.clock = feed.timed() ? countdown(feed.time()) : null; a.prim?.redraw(); timer = setTimeout(beat, 1005 - (feed.time() % 1000)) }
+    const off = feed.subscribe(onLive)
+    beat()
+    return () => { off(); cancelAnimationFrame(raf); clearTimeout(timer); a.clock = null }
+  }, [feed, has])
 
   useEffect(() => { const a = api.current; a.layer = layer; a.prim?.redraw() }, [layer])
 
@@ -250,11 +289,11 @@ export default function ChartFrame({ bars, dec = 2, volume = false, layer = null
     const a = api.current
     if (!a.candles) return
     // il prezzo attuale è una linea come le altre: quella della libreria, a vista spostata, mostra il valore dell'ultima candela visibile
-    const list = [...(has && now ? [{ id: '_ora', price: bars.at(-1).c, color: C.gold, dot: true }] : []), ...(lines || [])].filter(l => l.price > 0), keep = new Set(list.map(l => l.id))
+    const list = [...(has && now ? [{ id: '_ora', price: feed ? a.shown ?? bars.at(-1).c : bars.at(-1).c, color: C.gold, dot: true }] : []), ...(lines || [])].filter(l => l.price > 0), keep = new Set(list.map(l => l.id))
     a.lines = list
     for (const [id, l] of a.priceLines) if (!keep.has(id)) { a.candles.removePriceLine(l); a.priceLines.delete(id) }
     for (const l of list) {
-      const o = { price: l.price, color: l.color, lineWidth: l.width || 1, lineStyle: l.dot ? LineStyle.Dotted : l.dash ? LineStyle.Dashed : LineStyle.Solid, title: '', axisLabelVisible: true, axisLabelColor: l.color, axisLabelTextColor: C.ink }
+      const o = { price: l.price, color: l.color, lineWidth: l.width || 1, lineStyle: l.dot ? LineStyle.Dotted : l.dash ? LineStyle.Dashed : LineStyle.Solid, title: '', axisLabelVisible: !(feed && l.id === '_ora'), axisLabelColor: l.color, axisLabelTextColor: C.ink }
       const cur = a.priceLines.get(l.id)
       if (cur) cur.applyOptions(o); else a.priceLines.set(l.id, a.candles.createPriceLine(o))
     }

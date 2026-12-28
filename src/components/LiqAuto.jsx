@@ -36,7 +36,7 @@ export default function AutoCard({ view, reload }) {
 }
 function Confirm({ i, err, busy, onOk, onClose }) {
   const L = [['Capitale usato', i.capital === null ? 'saldo non leggibile' : `${fmtUsd(i.capital)} USDT`, i.capital !== null && i.capital < i.set ? `nelle Regole hai ${fmtUsd(i.set, 0)}, ma il saldo di Bitunix è ${fmtUsd(i.equity)}${i.reserve > 0 ? `, di cui ${fmtUsd(i.reserve)} dedicati ad Apertura USA` : ''}` : null],
-    ['Rischio per trade', i.risk === null ? `${i.riskPct}%` : `${fmtUsd(i.risk)} USDT`, `${i.riskPct}% del capitale, costi compresi`], ['Perdita massima del giorno', `${fmtUsd(i.dayLoss)} USDT`, 'raggiunta, niente nuove entrate fino a domani'], ['Posizioni insieme', `${i.max}`, `leva ${i.leverage}x`]]
+    ['Rischio per trade', i.risk === null ? `${i.riskPct}%` : `${fmtUsd(i.risk)} USDT`, `${i.riskPct}% del capitale, costi compresi`], ['Perdita massima del giorno', `${fmtUsd(i.dayLoss)} USDT`, 'raggiunta, niente nuove entrate fino a domani'], ['Posizioni', 'una alla volta', `BTC, leva ${i.leverage}x`]]
   return (
     <Sheet title="Accendere «Vero»?" onClose={() => (busy ? false : onClose())}>
       <p className="liq-real">Ordini veri su Bitunix, senza chiederti conferma</p>

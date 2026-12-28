@@ -1,20 +1,22 @@
-// Sezione Liquidità (solo Bitunix): l'app sorveglia range e livelli, avvisa a mossa fatta e suggerisce; decide Lorenzo.
-// Regole in docs/liquidita.md. Separata da Apertura USA. Indirizzi: ?tab=sorveglia|storico|guida|regole, ?s=TITOLO (&sig=, &t=).
+// Sezione Liquidità (solo BTC a 5 minuti su Bitunix): l'app sorveglia range e livelli, avvisa a mossa fatta e suggerisce.
+// Si apre sul grafico di BTC, con sotto stato, posizione aperta e segnali.
+// Regole in docs/liquidita.md. Separata da Apertura USA. Indirizzi: ?tab=storico|guida|regole; ?sig= apre un segnale, ?t= un momento del grafico.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { get, post, fmtPrice, fmtUsd, fmtSigned, ago } from '../lib/api.js'
 import { load, save } from '../lib/store.js'
 import PushPanel from '../components/PushPanel.jsx'
 import AutoCard, { AutoHistory } from '../components/LiqAuto.jsx'
-import Icon from '../components/Icon.jsx'
 import Table from '../components/Table.jsx'
-import { KINDS, KIND_LIST, GRADES, ADVICE, rangeInfo } from '@shared/liquidity.js'
+import { feed, useLive, useLivePrice } from '../lib/live.js'
+import { KINDS, KIND_LIST, GRADES, LIQ_PERP, rangeInfo } from '@shared/liquidity.js'
 import LiqGuide from '../components/LiqGuide.jsx'
 import { LiqPanel, OpenTrades, ENDED } from '../components/LiqTrade.jsx'
 const LiqChart = lazy(() => import('../components/LiqChart.jsx'))
 
 const keyOf = g => g && (g.id || `${g.t}|${g.kind}|${g.side}`) // come sigKey di LiqChart, che si scarica dopo
 const TABS = [['sorveglia', 'Sorveglio'], ['storico', 'Storico'], ['guida', 'Guida'], ['regole', 'Regole']]
+const MODE = { off: 'Spento', record: 'Solo registra', real: 'Vero' }
 const short = s => s.replace(/USDT$/, '')
 const num = s => { const v = parseFloat(String(s).replace(',', '.')); return Number.isFinite(v) && v > 0 ? v : null }
 const dur = t => ago(t).replace(' fa', '')
@@ -42,51 +44,57 @@ function lastText(l) {
   if (!l) return 'Nessun evento finora'
   return l.type === 'range' ? `Range riconosciuto ${ago(l.t)}` : `${KINDS[l.kind].label} ${l.side > 0 ? 'long' : 'short'}, voto ${l.grade}, ${l.done ? 'finito' : ago(l.t)}`
 }
-function WatchRow({ x, onOpen }) {
-  const r = x.ranges.at(-1), up = x.zones.filter(z => z.side > 0 && z.lo > x.price).sort((a, b) => a.lo - b.lo)[0], dn = x.zones.filter(z => z.side < 0 && z.hi < x.price).sort((a, b) => b.hi - a.hi)[0]
-  const lo = r ? r.bot.lo : dn?.hi, hi = r ? r.top.hi : up?.lo, i = r && rangeInfo(r), pos = r && (x.price - lo) / (hi - lo)
+// Prezzo in alto, dal flusso in tempo reale; avvisa se è fermo
+function Head({ price }) {
+  const p = useLivePrice(), s = useLive()
+  return <>
+    <div className="liq-head"><div><h1>BTC</h1><small>5 minuti, Bitunix</small></div><b className="price live-num">{fmtPrice(p ?? price)}</b></div>
+    {s.stale && <div className="warn bad" role="alert">Prezzo fermo da {Math.max(20, Math.round(s.age / 1000))} secondi: non fidarti di quello che vedi. Mi sto ricollegando.</div>}
+    {!s.stale && s.down && <div className="warn" role="status">Flusso in tempo reale interrotto: leggo il prezzo ogni pochi secondi e mi ricollego.</div>}
+  </>
+}
+// Situazione di adesso: range, livelli vicini, tentativi in corso, automatico, ultimo controllo
+function State({ x, d, view, levels }) {
+  const live = useLive(), price = live.price ?? d.price, r = d.ranges.at(-1), i = r && rangeInfo(r), lo = r ? r.bot.lo : levels[1]?.lo, hi = r ? r.top.hi : levels[0]?.hi, pos = (price - lo) / (hi - lo)
   const where = r && (pos > 1 ? 'sopra il range' : pos < 0 ? 'sotto il range' : pos > 0.75 ? 'vicino al bordo alto' : pos < 0.25 ? 'vicino al bordo basso' : 'al centro: niente da fare')
   return (
-    <button className="liq-row" onClick={() => onOpen(x.symbol)}>
-      <span className="row"><b>{short(x.symbol)} <small className="muted">{x.watch.tf}</small></b><span className="mono">{fmtPrice(x.price)}</span></span>
-      {x.err && !x.lastT ? <span className="note">{x.err}</span> : r
-        ? <><span className="note">{r.manual ? 'Range tuo' : 'Range'} da {dur(r.from)}, alto {fmtUsd(i.pct)}%{i.narrow ? ', stretto rispetto ai costi' : ''} · {r.manual ? '' : `${r.up}+${r.dn} tocchi · `}{where}</span></>
-        : <span className="note">{x.lastT ? 'Nessun range: seguo i livelli più vicini' : 'Primo controllo in corso'}</span>}
-      {lo && hi && <><Gauge lo={lo} hi={hi} price={x.price} range={!!r} /><span className="row note mono"><span>{fmtPrice(lo)}{!r && dn ? ` ${dn.names[0]}` : ''}</span><span>{!r && up ? `${up.names[0]} ` : ''}{fmtPrice(hi)}</span></span></>}
-      <span className="row note"><span className={x.pend.length ? 'liq-now' : ''}>{x.pend.length ? `In corso su ${x.pend[0].name}: aspetto la candela dopo` : lastText(x.last)}</span><span>{x.blocked ? 'solo avvisi' : x.watch.alerts ? '' : 'avvisi spenti'}</span></span>
-    </button>
-  )
-}
-function Finder({ pairs, onOpen }) {
-  const [t, setT] = useState('')
-  const q = t.trim().toUpperCase()
-  const hits = q ? pairs.filter(([s, n]) => s.startsWith(q) || n.toUpperCase().includes(q)).sort((a, b) => a[0].length - b[0].length).slice(0, 8) : []
-  return (
-    <div className="card">
-      <div className="field"><label className="lab" htmlFor="liq-find">Apri il grafico di un titolo</label><input id="liq-find" value={t} onChange={e => setT(e.target.value)} placeholder="BTC, NVDA, Tesla…" autoComplete="off" /></div>
-      {q && <div className="chips" style={{ marginTop: 8 }}>{hits.map(([s, n, api]) => <button key={s} className="chip" onClick={() => onOpen(s)}>{short(s)}{n ? ` ${n}` : ''}{api ? '' : ' (solo avvisi)'}</button>)}{!hits.length && <span className="note">Nessun titolo su Bitunix con questo nome.</span>}</div>}
+    <div className="card liq-state">
+      <p>{r ? <><b>{r.manual ? 'Range tuo' : 'Range'} da {dur(r.from)}</b>, alto {fmtUsd(i.pct)}%{i.narrow ? ', stretto rispetto ai costi' : ''}{r.manual ? '' : `, ${r.up}+${r.dn} tocchi`}. Prezzo {where}.</> : <><b>Nessun range.</b> Seguo i livelli più vicini.</>}</p>
+      {lo > 0 && hi > lo && <Gauge lo={lo} hi={hi} price={price} range={!!r} />}
+      <div className="liq-near">{[['Livello sopra', levels[0], 'hi'], ['Livello sotto', levels[1], 'lo']].map(([t, z, k]) => <div key={t}><span>{t}</span><b>{z ? fmtPrice(z[k]) : '—'}</b><small>{z ? z.names[0] : 'nessuno vicino'}</small></div>)}</div>
+      {d.pend.map((p, n) => <div key={n} className="note liq-w">{p.type === 'dentro' ? `Sweep in corso su ${p.name}: aspetto la candela di conferma.` : `Il prezzo ha chiuso oltre ${p.name}: la candela dopo dice se è accettato.`}</div>)}
+      {x.err && <div className="warn">{x.err}</div>}
+      <p className="note">{lastText(x.last)} · automatico: {MODE[view.auto?.mode] || 'Spento'} · {view.last ? `controllo ${ago(view.last.at)}` : 'primo controllo entro un minuto'} · oggi {fmtSigned(view.trades.day.pnl)} USDT</p>
     </div>
   )
 }
 
-// ---------- Grafico di un titolo ----------
-function SignalRow({ x, onOpen, sym = null }) {
+// ---------- BTC ----------
+function SignalRow({ x, onOpen }) {
   return (
     <button className="liq-sigrow" onClick={() => onOpen(x)}>
       <i className={`${x.side > 0 ? 'long' : 'short'} ${x.outcome ? 'dim' : ''}`} aria-hidden="true" />
-      <span><b>{sym ? `${sym} · ` : ''}{KINDS[x.kind].label}</b><small>{x.side > 0 ? 'Long' : 'Short'}, voto {x.grade} · {ago(x.at || x.t)}{x.warm ? ' · prima che lo seguissi' : ''}</small></span>
+      <span><b>{KINDS[x.kind].label}</b><small>{x.side > 0 ? 'Long' : 'Short'}, voto {x.grade} · {ago(x.at || x.t)}{x.warm ? ' · visto alla partenza' : ''}</small></span>
       {x.outcome ? <em className={x.R > 0 ? 'up' : 'down'}>{ENDED[x.outcome].split(' ')[0]} {fmtSigned(x.R, 1)}R{x.x?.n !== undefined && x.x?.n !== null && <small>segui {fmtSigned(x.x.n, 1)}R{x.x.s !== null ? ` · stretta ${fmtSigned(x.x.s, 1)}R` : ''}{x.x.be ? '' : ' · no pareggio'}{x.x.amb || x.x.ambS ? ' · dubbio' : ''}</small>}</em> : <em className="live">attivo</em>}
     </button>
   )
 }
-function SymbolView({ symbol, view, params, go, reload }) {
+function Btc({ view, params, reload }) {
   const sigId = params.get('sig'), t0 = Number(params.get('t')) || null
-  const [tf, setTf] = useState('5m'), [d, setD] = useState(null), [err, setErr] = useState(null)
+  const [d, setD] = useState(null), [err, setErr] = useState(null)
   const [panel, setPanel] = useState(null) // { sig, start }: pannello del segnale o dell'ordine
   const [pick, setPick] = useState(null), [picked, setPicked] = useState(null), [draft, setDraft] = useState(null), [plan, setPlan] = useState(null), [busy, setBusy] = useState(false)
   const stage = useRef(null), shown = useRef(null)
-  const fetchIt = useCallback(() => get(`/api/liq/chart?symbol=${symbol}&tf=${tf}${sigId ? `&sig=${encodeURIComponent(sigId)}` : ''}`).then(x => { setD(x); setErr(null) }).catch(e => setErr(e.message)), [symbol, tf, sigId])
+  const fetchIt = useCallback(() => get(`/api/liq/chart${sigId ? `?sig=${encodeURIComponent(sigId)}` : ''}`).then(x => { setD(x); setErr(null) }).catch(e => setErr(e.message)), [sigId])
   useEffect(() => { fetchIt(); const id = setInterval(() => { if (!document.hidden) fetchIt() }, view?.slow ? 60000 : 20000); return () => clearInterval(id) }, [fetchIt, view?.slow])
+  // candela nuova o pagina di nuovo visibile: si rileggono subito candele chiuse, segnali e posizioni
+  useEffect(() => {
+    let t = feed.snapshot().bar?.t || 0, id = 0
+    const off = feed.subscribe(s => { if (s.bar?.t > t) { if (t) { clearTimeout(id); id = setTimeout(fetchIt, 4000) } t = s.bar.t } })
+    const see = () => { if (!document.hidden) { fetchIt(); reload() } }
+    document.addEventListener('visibilitychange', see)
+    return () => { off(); clearTimeout(id); document.removeEventListener('visibilitychange', see) }
+  }, [fetchIt, reload])
   const all = useMemo(() => (d ? [...d.signals, ...d.warm, ...(d.focus ? [d.focus] : [])] : []), [d])
   const sig = useMemo(() => (panel?.sig ? all.find(x => keyOf(x) === keyOf(panel.sig)) || panel.sig : null), [panel, all]) // sempre l'ultima situazione del segnale
   const open = useCallback((s, start = 'segnale') => { setPanel({ sig: s, start, n: Date.now() }); setDraft(null); setPicked(null); setTimeout(() => stage.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 260) }, []) // si scorre dopo che il grafico si è ristretto
@@ -101,7 +109,7 @@ function SymbolView({ symbol, view, params, go, reload }) {
   const list = useMemo(() => [...(d?.signals || []), ...(d?.warm || [])].sort((a, b) => b.t - a.t), [d]), act = list.filter(x => !x.outcome), past = list.filter(x => x.outcome).slice(0, 20)
   const fresh = act.find(x => x.id && Date.now() - x.at < 3600000) || null
   const w = d?.watch, manual = w?.manual || []
-  const setWatch = async (patch, off = false) => { setBusy(true); try { await post('/api/liq/watch', { symbol, watch: off ? null : { tf, ...(w || {}), ...patch } }); await fetchIt(); reload() } catch (e) { setErr(e.message) } finally { setBusy(false) } }
+  const setWatch = async patch => { setBusy(true); try { await post('/api/liq/watch', { watch: patch }); await fetchIt(); reload() } catch (e) { setErr(e.message) } finally { setBusy(false) } }
   const onPick = p => {
     if (pick === 'stop' || pick === 'target') { setPicked({ what: pick, p, n: Date.now() }); setPick(null) }
     else if (pick === 'p') { setDraft(x => ({ ...x, p })); setPick(null) }
@@ -113,32 +121,26 @@ function SymbolView({ symbol, view, params, go, reload }) {
     await setWatch({ manual: [...manual.filter(m => m.id !== draft.id), item] }); setDraft(null); setPick(null)
   }
   const okDraft = draft && (draft.type === 'level' ? draft.p > 0 : draft.top > draft.bottom && draft.bottom > 0)
-  const mine = view?.trades.open.filter(t => t.perp === symbol) || [], drawPick = pick && !panel
+  const symbol = view.btc.symbol, mine = view.trades.open.filter(t => t.perp === symbol), day = view.trades.day, drawPick = pick && !panel
   const draw = (x, what) => { setDraft(x); setPick(what); stage.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }) }
   return (
     <>
-      <div className="liq-head">
-        <button className="icon-btn" onClick={() => go({})} aria-label="Torna all'elenco"><Icon name="back" /></button>
-        <div><h1>{short(symbol)}</h1>{d && d.name !== short(symbol) ? <small>{d.name}</small> : null}</div>
-        <b className="price">{fmtPrice(d?.price)}</b>
-      </div>
-      <OpenTrades trades={mine} follow={view?.follow} onDone={() => { reload(); fetchIt() }} onOpen={() => {}} />
+      <Head price={d?.price ?? view.btc.price} />
+      {(day.over || day.pauseUntil) && <div className="warn bad">{day.over ? `Limite di perdita del giorno raggiunto: ${fmtSigned(day.pnl)} USDT su ${fmtUsd(-day.limit)}.` : `Due perdite di fila: pausa fino alle ${new Date(day.pauseUntil).toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit' })}. Rileggi il contesto.`}</div>}
       {err && <div className="warn bad">{err}</div>}
-      <div className="liq-bar">
-        <div className="seg small">{['5m', '15m'].map(x => <button key={x} className={(w?.tf || tf) === x ? 'on' : ''} disabled={busy} onClick={() => (w ? setWatch({ tf: x }) : setTf(x))}>{x.replace('m', ' min')}</button>)}</div>
-        <button className={`chip tall ${w ? 'active' : ''}`} disabled={busy || !d} onClick={() => setWatch({}, !!w)}>{w ? 'Seguito · togli' : `Segui ${short(symbol)}`}</button>
-      </div>
       <div ref={stage} className="liq-stage">
         {drawPick && <div className="liq-picking" role="status"><span>{{ top: 'Tocca il bordo alto', bottom: 'Ora tocca il bordo basso', p: 'Tocca il livello' }[pick]}</span><button className="chip" onClick={() => setPick(null)}>annulla</button></div>}
         <Suspense fallback={<div className="chart"><div className="chart-tools" /><div className="chart-area" /></div>}><LiqChart data={d} sel={sig} draft={draft} plan={plan} pick={pick} onPick={onPick} onSignal={open} at={t0} levels={levels} trade={mine.find(t => t.status === 'open') || null} lifted={!!panel && !pick} /></Suspense>
       </div>
+      {!d && <OpenTrades trades={view.trades.open} follow={view.follow} onDone={reload} />}
       {d && <>
-        <div className="liq-near">{[['Livello sopra', levels[0], 'hi'], ['Livello sotto', levels[1], 'lo']].map(([t, z, k]) => <div key={t}><span>{t}</span><b>{z ? fmtPrice(z[k]) : '—'}</b><small>{z ? z.names[0] : 'nessuno vicino'}</small></div>)}</div>
-        {d.pend.map((p, i) => <div key={i} className="note liq-w">{p.type === 'dentro' ? `Sweep in corso su ${p.name}: aspetto la candela di conferma.` : `Il prezzo ha chiuso oltre ${p.name}: la candela dopo dice se è accettato.`}</div>)}
-        {d.blocked ? <p className="note">{d.blocked}. Su {short(symbol)} hai solo gli avvisi: per entrare usa l'app di Bitunix.</p> : <button className="btn liq-openbtn" disabled={!view} onClick={() => open(fresh, 'ordine')}>Apri una posizione</button>}
+        <State x={view.btc} d={d} view={view} levels={levels} />
+        <OpenTrades trades={view.trades.open} follow={view.follow} onDone={() => { reload(); fetchIt() }} />
+        {d.blocked ? <p className="note">{d.blocked}. Hai solo gli avvisi: per entrare usa l'app di Bitunix.</p> : <button className="btn liq-openbtn" onClick={() => open(fresh, 'ordine')}>Apri una posizione</button>}
         <h2 className="section-title">Segnali attivi</h2>
         {act.length ? <div className="liq-list">{act.map(x => <SignalRow key={keyOf(x)} x={x} onOpen={open} />)}</div> : <p className="note">Nessun segnale attivo. Le mosse compaiono qui dopo la candela di conferma e finiscono in Passati quando toccano stop o target.</p>}
         {past.length > 0 && <details className="fold"><summary>Passati <small>{past.length}</small></summary><div className="liq-list">{past.map(x => <SignalRow key={keyOf(x)} x={x} onOpen={open} />)}</div></details>}
+        <AutoCard view={view} reload={reload} />
         <details className="fold" open={!!draft || undefined}><summary>I tuoi disegni {manual.length > 0 && <small>{manual.length}</small>}</summary>
           <div className="chips">
             <button className="chip" onClick={() => draw({ type: 'range' }, 'top')}>Disegna un range</button>
@@ -154,14 +156,14 @@ function SymbolView({ symbol, view, params, go, reload }) {
         </details>
         {w && <AlertRules w={w} busy={busy} onSave={setWatch} />}
       </>}
-      {panel && view && d && <LiqPanel key={panel.n} symbol={symbol} tf={d.tf} sig={sig} start={panel.start} settings={view.settings} allowed={view.allowed} blocked={d.blocked} pick={pick} setPick={setPick} picked={picked} onPlan={setPlan} onDone={() => { reload(); fetchIt() }} onClose={close} />}
+      {panel && d && <LiqPanel key={panel.n} symbol={symbol} tf={d.tf} sig={sig} start={panel.start} settings={view.settings} allowed={view.allowed} blocked={d.blocked} pick={pick} setPick={setPick} picked={picked} onPlan={setPlan} onDone={() => { reload(); fetchIt() }} onClose={close} />}
     </>
   )
 }
 function AlertRules({ w, onSave, busy }) {
   const T = (k, t, n) => <label className="toggle" key={k}><span>{t}{n && <div className="note">{n}</div>}</span><input type="checkbox" checked={w[k]} disabled={busy || (k !== 'alerts' && !w.alerts)} onChange={() => onSave({ [k]: !w[k] })} /></label>
   return (
-    <details className="fold"><summary>Avvisi per questo titolo <small>{w.alerts ? 'accesi' : 'spenti'}</small></summary>
+    <details className="fold"><summary>Quali avvisi ricevere <small>{w.alerts ? 'accesi' : 'spenti'}</small></summary>
       {T('alerts', 'Avvisami')}
       <div className="note" style={{ margin: '6px 0' }}>Comportamenti</div>
       <div className="chips">{KIND_LIST.map(k => <button key={k} className={`chip ${w.kinds.includes(k) ? 'active' : ''}`} aria-pressed={w.kinds.includes(k)} disabled={busy || !w.alerts} onClick={() => onSave({ kinds: w.kinds.includes(k) ? w.kinds.filter(x => x !== k) : [...w.kinds, k] })}>{KINDS[k].label}</button>)}</div>
@@ -196,7 +198,8 @@ function ExitCompare({ rows }) {
   </>
 }
 const TradeList = ({ list }) => <div className="liq-list" style={{ marginTop: 8 }}>{list.map(t => <div className="row" key={t.id}><span><span className={t.side > 0 ? 'up' : 'down'}>{t.side > 0 ? '▲' : '▼'}</span> <b>{short(t.perp)}</b> {t.reason}<div className="note">{new Date(t.openedAt).toLocaleString('it-CH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {fmtPrice(t.entry)} → {fmtPrice(t.exit)}{t.sig ? ` · ${KINDS[t.sig.kind].label} ${t.sig.grade}` : ' · senza segnale'}{t.handled && t.auto ? ' · aperto dall\'automatico' : ''}{t.warnings?.includes('contro') ? ' · contro il suggerimento' : ''}{t.final ? '' : ' · provvisorio'}</div></span><span className={`mono ${t.pnl >= 0 ? 'up' : 'down'}`}>{fmtSigned(t.pnl)} USDT<div className="note">{fmtSigned(t.R, 1)}R</div></span></div>)}</div>
-function History({ view, go }) {
+const isBtc = t => t.perp === LIQ_PERP
+function History({ view, go }) { // solo BTC a 5 minuti; i trade chiusi su altri titoli restano in elenco, fuori dalle statistiche
   const [rows, setRows] = useState(null), [auto, setAuto] = useState(null), [err, setErr] = useState(null), [kind, setKind] = useState(''), [n, setN] = useState(40)
   useEffect(() => { get('/api/liq/signals').then(x => { setRows(x.signals); setAuto(x.auto) }).catch(e => setErr(e.message)) }, [])
   const mine = (view?.trades.closed || []).map(t => ({ ...t, kind: t.sig?.kind || null, grade: t.sig?.grade || null })), list = (rows || []).filter(x => !kind || x.kind === kind)
@@ -205,17 +208,18 @@ function History({ view, go }) {
   return (
     <>
       <h2 className="section-title">Segnali dell'app</h2>
+      <p className="note">Solo BTC a 5 minuti. I segnali degli altri titoli restano salvati, fuori da questi conti.</p>
       <p className="note">Risultato di ogni segnale anche se non sei entrato, in R al netto dei costi: 1R è la perdita allo stop. Se stop e target cadono nella stessa candela conta lo stop. Dopo 48 ore senza esito si chiude al prezzo di quel momento.</p>
-      {rows.length ? <Stats rows={rows} R={x => x.R} head="Comportamento e voto" /> : <div className="card empty">Ancora nessun segnale. Arrivano mentre l'app sorveglia i titoli che segui.</div>}
+      {rows.length ? <Stats rows={rows} R={x => x.R} head="Comportamento e voto" /> : <div className="card empty">Ancora nessun segnale. Arrivano mentre l'app sorveglia BTC.</div>}
       {rows.length > 0 && <>
         <div className="chips" style={{ margin: '12px 0 8px' }}>{['', ...KIND_LIST].map(k => <button key={k} className={`chip ${kind === k ? 'active' : ''}`} onClick={() => setKind(k)}>{k ? KINDS[k].label : 'Tutti'}</button>)}</div>
-        <div className="liq-list">{list.slice(0, n).map(x => <SignalRow key={x.id} x={x} sym={short(x.symbol)} onOpen={() => go({ s: x.symbol, sig: x.id })} />)}</div>
+        <div className="liq-list">{list.slice(0, n).map(x => <SignalRow key={x.id} x={x} onOpen={() => go({ sig: x.id })} />)}</div>
         {list.length > n && <button className="btn ghost" onClick={() => setN(n + 60)}>Mostra altri</button>}
       </>}
       {rows.length > 0 && <ExitCompare rows={rows} />}
       {[['Trade automatici', mine.filter(t => t.auto && !t.handled), 'Nessun trade automatico chiuso.'], ['Trade aperti da te', mine.filter(t => !t.auto && !t.handled), 'Nessun trade tuo chiuso in questa sezione.'], ['Presi in mano', mine.filter(t => t.handled), 'Nessun trade preso in mano.']].map(([h, l, none]) => <Fragment key={h}>
         <h2 className="section-title">{h}</h2>
-        {l.length ? <><Stats rows={l} R={x => x.R} head={h} /><TradeList list={l} /></> : <div className="card empty">{none}</div>}
+        {l.length ? <>{l.some(isBtc) && <Stats rows={l.filter(isBtc)} R={x => x.R} head={h} />}<TradeList list={l} /></> : <div className="card empty">{none}</div>}
       </Fragment>)}
       {auto && <AutoHistory a={auto} />}
     </>
@@ -225,12 +229,11 @@ function History({ view, go }) {
 // ---------- Regole ----------
 const FIELDS = [['capital', 'Capitale della sezione', 'USDT', 'Su questa cifra si calcolano rischio e perdita del giorno.'], ['riskPct', 'Rischio per trade', '%', 'Perdita allo stop, costi compresi.'], ['dayLossPct', 'Perdita del giorno', '%', 'A mano serve una seconda conferma, in automatico non si entra più.'], ['pauseMin', 'Pausa dopo due perdite di fila', 'min', 'Contano solo le perdite oltre 0,25R: i pareggi no.'], ['minRR', 'Spazio minimo fino al target', 'x stop', 'Strada libera rispetto allo stop, tolti i costi (R:R netto). Sotto, il segnale è «poco conveniente».'], ['leverage', 'Leva di partenza', 'x', 'La scegli comunque a ogni trade.']]
 const EXIT_FIELDS = [['beMargin', 'Scatto oltre il pareggio', '%', 'Lo stop va al pareggio quando il prezzo lo supera di tanto.'], ['trailAtr', 'Distanza dello stop', 'ATR', '14 candele da 5 minuti.'], ['trailMin', 'Distanza minima', '%'], ['trailMax', 'Distanza massima', '%'], ['trailTight', 'Distanza dopo il target', '%'], ['stopStep', 'Spostamento minimo', '%', 'Lo stop si aggiorna solo se migliora almeno di tanto.']]
-const AUTO_FIELDS = [['autoLev', 'Leva', 'x'], ['autoMax', 'Posizioni massime insieme', '', 'Contano tutte quelle aperte in questa sezione, anche le tue.'], ['autoLate', 'Ritardo massimo del segnale', 'min'], ['autoAway', 'Prezzo spostato al massimo', '%', 'Rispetto alla distanza dello stop.']]
+const AUTO_FIELDS = [['autoLev', 'Leva', 'x'], ['autoLate', 'Ritardo massimo del segnale', 'min'], ['autoAway', 'Prezzo spostato al massimo', '%', 'Rispetto alla distanza dello stop.']]
 const TIGHT_FIELDS = [['sMargin', 'Scatto oltre il pareggio', '%'], ['sAtr', 'Distanza dello stop', 'ATR'], ['sMin', 'Distanza minima', '%'], ['sMax', 'Distanza massima', '%']]
 function Rules({ view, reload }) {
   const [f, setF] = useState(() => ({ ...view.settings })), [msg, setMsg] = useState(null)
-  const put = async (patch = {}) => { const s = { ...f, ...patch }; setF(s); setMsg(null); try { const r = await post('/api/liq/settings', { settings: s }); setF(r.settings); setMsg('Salvato.'); reload() } catch (e) { setMsg(e.message) } }
-  const watched = view.list.map(x => x.symbol)
+  const put = async (patch = {}) => { const s = { ...f, ...patch, autoPerps: null }; setF(s); setMsg(null); try { const r = await post('/api/liq/settings', { settings: s }); setF(r.settings); setMsg('Salvato.'); reload() } catch (e) { setMsg(e.message) } }
   const row = ([k, t, u, n]) => <label className="toggle" key={k}><span>{t}{n && <div className="note">{n}</div>}</span><span className="input-suffix liq-short"><input inputMode="decimal" value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value.replace(',', '.') })} />{u && <span>{u}</span>}</span></label>
   return (
     <div className="card">
@@ -238,8 +241,6 @@ function Rules({ view, reload }) {
       <label className="toggle"><span>Blocca a perdita del giorno raggiunta<div className="note">Spento: avviso e seconda conferma. Acceso: fino a domani non si apre.</div></span><input type="checkbox" checked={f.dayBlock} onChange={() => put({ dayBlock: !f.dayBlock })} /></label>
       <label className="toggle"><span>Uscita «Pareggio e segui»<div className="note">Vale per le posizioni nuove, con i valori del momento in cui si aprono. Spenta: stop e target fissi su Bitunix.</div></span><input type="checkbox" checked={f.exitOn} onChange={() => put({ exitOn: !f.exitOn })} /></label>
       <details className="fold"><summary>Automatico: quali segnali</summary>
-        <div className="note" style={{ margin: '0 0 6px' }}>Titoli ammessi, tra quelli che segui</div>
-        <div className="chips">{watched.map(p => { const on = !f.autoPerps || f.autoPerps.includes(p); return <button key={p} className={`chip ${on ? 'active' : ''}`} aria-pressed={on} onClick={() => { const l = (f.autoPerps || watched).filter(x => x !== p); const n = on ? l : [...l, p]; setF({ ...f, autoPerps: watched.every(x => n.includes(x)) ? null : n }) }}>{short(p)}</button> })}</div>
         <div className="note" style={{ margin: '12px 0 6px' }}>Comportamenti</div>
         <div className="chips">{KIND_LIST.map(k => { const on = f.autoKinds.includes(k); return <button key={k} className={`chip ${on ? 'active' : ''}`} aria-pressed={on} onClick={() => setF({ ...f, autoKinds: on ? f.autoKinds.filter(x => x !== k) : [...f.autoKinds, k] })}>{KINDS[k].label}</button> })}</div>
         <div className="note" style={{ margin: '12px 0 6px' }}>Voto minimo</div>
@@ -247,7 +248,7 @@ function Rules({ view, reload }) {
         <label className="toggle"><span>Solo quelli convenienti<div className="note">Strada fino al target almeno {f.minRR} volte lo stop, tolti i costi.</div></span><input type="checkbox" checked={f.autoGood} onChange={() => setF({ ...f, autoGood: !f.autoGood })} /></label>
         {(!f.autoGood || f.autoGrade === 'C') && <div className="warn">Così entra anche quando l'app suggerisce di stare fuori, dal lato del segnale. «Aspetta il retest» resta escluso.</div>}
         {AUTO_FIELDS.map(row)}
-        <p className="note">Vale dopo Salva. Il margine si calcola dal rischio per trade. L'uscita è sempre «Pareggio e segui».</p>
+        <p className="note">Vale dopo Salva. Una posizione alla volta su BTC. Il margine si calcola dal rischio per trade. L'uscita è sempre «Pareggio e segui».</p>
       </details>
       {f.exitOn && <details className="fold"><summary>Valori dell'uscita</summary>{EXIT_FIELDS.map(row)}</details>}
       <details className="fold"><summary>Uscita stretta <small>solo confronto nello storico</small></summary>{TIGHT_FIELDS.map(row)}</details>
@@ -260,30 +261,21 @@ function Rules({ view, reload }) {
 export default function Liquidity() {
   const [params, setParams] = useSearchParams()
   const [authed, setAuthed] = useState(() => !!load('adminCode', '')), [view, setView] = useState(null), [err, setErr] = useState(null)
-  const symbol = (params.get('s') || '').toUpperCase(), tab = symbol ? 'sorveglia' : TABS.some(x => x[0] === params.get('tab')) ? params.get('tab') : 'sorveglia'
+  const tab = TABS.some(x => x[0] === params.get('tab')) ? params.get('tab') : 'sorveglia', btc = tab === 'sorveglia'
   const go = p => { setParams(p); if (!p.k) window.scrollTo(0, 0) }
   const reload = useCallback(() => get('/api/liq/view').then(x => { setView(x); setErr(null) }).catch(e => { if (/codice/i.test(e.message)) setAuthed(false); else setErr(e.message) }), [])
   useEffect(() => { if (!authed) return; reload(); const id = setInterval(() => { if (!document.hidden) reload() }, view?.follow ? 5000 : view?.slow ? 60000 : 20000); return () => clearInterval(id) }, [authed, reload, view?.slow, !!view?.follow])
   if (!authed && tab !== 'guida') return <Gate onOk={() => setAuthed(true)} />
-  const day = view?.trades.day
   return (
     <div className="liq">
-      {!symbol && <h1 className="page-title">Liquidità</h1>}
-      <div className="seg" role="tablist" hidden={!!symbol}>{TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => go(k === 'sorveglia' ? {} : { tab: k })}>{t}</button>)}</div>
+      {!btc && <h1 className="page-title">Liquidità</h1>}
+      <div className="seg" role="tablist">{TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => go(k === 'sorveglia' ? {} : { tab: k })}>{t}</button>)}</div>
       {err && <div className="warn">{err}</div>}
       {tab === 'guida' && <LiqGuide open={params.get('k')} />}
       {tab !== 'guida' && !view && !err && <div className="card empty">Carico la sezione…</div>}
       {tab === 'storico' && view && <History view={view} go={go} />}
       {tab === 'regole' && view && <><Rules view={view} reload={reload} /><div className="card"><PushPanel /></div></>}
-      {tab === 'sorveglia' && view && (symbol ? <SymbolView key={symbol} symbol={symbol} view={view} params={params} go={go} reload={reload} /> : <>
-        {(day.over || day.pauseUntil) && <div className="warn bad">{day.over ? `Limite di perdita del giorno raggiunto: ${fmtSigned(day.pnl)} USDT su ${fmtUsd(-day.limit)}.` : `Due perdite di fila: pausa fino alle ${new Date(day.pauseUntil).toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit' })}. Rileggi il contesto.`}</div>}
-        <AutoCard view={view} reload={reload} />
-        <OpenTrades trades={view.trades.open} follow={view.follow} onDone={reload} onOpen={s => go({ s })} />
-        {view.list.length ? <div className="liq-watch">{view.list.map(x => <WatchRow key={x.symbol} x={x} onOpen={s => go({ s })} />)}</div> : <div className="card empty">Non segui ancora nessun titolo. Cercane uno e premi Segui sul grafico.</div>}
-        <div className="note liq-last">{view.last ? `Ultimo controllo ${ago(view.last.at)}` : 'Primo controllo entro un minuto'} · {view.list.length} titoli su {view.max} · oggi {fmtSigned(day.pnl)} USDT in questa sezione</div>
-        <Finder pairs={view.pairs} onOpen={s => go({ s })} />
-        <div className="card"><PushPanel /></div>
-      </>)}
+      {btc && view && <><Btc view={view} params={params} reload={reload} /><div className="card"><PushPanel /></div></>}
     </div>
   )
 }

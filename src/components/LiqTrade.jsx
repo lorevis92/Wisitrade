@@ -6,7 +6,8 @@ import { useBackClose } from '../lib/backClose.js'
 import { GuideCard } from './LiqGuide.jsx'
 import { post, fmtPrice, fmtUsd, fmtSigned } from '../lib/api.js'
 import { load, save } from '../lib/store.js'
-import { ADVICE, KINDS, PHASES } from '@shared/liquidity.js'
+import { useLivePrice } from '../lib/live.js'
+import { ADVICE, KINDS, PHASES, LIQ_PERP, upnlOf } from '@shared/liquidity.js'
 
 const pct = v => `${fmtUsd(v, 2)}%`
 const name = s => s.replace(/USDT$/, '')
@@ -151,21 +152,28 @@ export function LiqPanel({ symbol, tf, sig, start = 'segnale', settings, allowed
 }
 function Layer({ on, back }) { useBackClose(on, back); return null }
 
-export function OpenTrades({ trades, follow, onDone, onOpen }) {
+export function OpenTrades({ trades, follow, onDone }) {
   if (!trades.length) return null
-  return <div className="card trades-open">{trades.map(t => <OpenTrade key={t.id} t={t} fresh={follow ? follow.fresh : null} onDone={onDone} onOpen={onOpen} />)}</div>
+  return <div className="card trades-open">{trades.map(t => <OpenTrade key={t.id} t={t} fresh={follow ? follow.fresh : null} onDone={onDone} />)}</div>
 }
-function OpenTrade({ t, fresh, onDone, onOpen }) {
+// guadagno e prezzo si muovono con il flusso in tempo reale (solo BTC); lo stop e il resto arrivano dal server
+function Pnl({ t }) {
+  const p = useLivePrice(t.perp === LIQ_PERP), u = (t.status === 'open' && t.perp === LIQ_PERP ? upnlOf(t, p) : null) ?? t.upnl
+  return <span className={`mono live-num ${u >= 0 ? 'up' : 'down'}`}>{u === null ? '—' : `${fmtSigned(u)} USDT`}{u !== null && t.risk > 0 && <small className="sec"> {fmtSigned(u / t.risk, 1)}R</small>}</span>
+}
+function Px({ t }) { const p = useLivePrice(t.perp === LIQ_PERP); return <b className="mono live-num">{fmtPrice(p ?? t.price)}</b> }
+function OpenTrade({ t, fresh, onDone }) {
   const [edit, setEdit] = useState(false), [stop, setStop] = useState(''), [target, setTarget] = useState(''), [ask, setAsk] = useState(false), [busy, setBusy] = useState(false), [err, setErr] = useState(null)
   const run = async (path, body) => { if (busy) return; setBusy(true); setErr(null); try { await post(path, { id: t.id, ...body }); setEdit(false); setAsk(false); setStop(''); setTarget('') } catch (e) { setErr(e.message) } finally { setBusy(false); onDone() } }
   return (
     <div className="pos">
       <div className="row">
-        <button className="preset-main" onClick={() => onOpen(t.perp)}><span className={`pill ${t.side > 0 ? 'long' : 'short'}`}>{t.side > 0 ? 'Long' : 'Short'} {t.leverage}x</span> <b>{name(t.perp)}</b>{t.auto && <small className="sec"> automatico</small>}</button>
-        <span className={`mono ${t.upnl >= 0 ? 'up' : 'down'}`}>{t.upnl === null ? '—' : `${fmtSigned(t.upnl)} USDT`}{t.upnl !== null && t.risk > 0 && <small className="sec"> {fmtSigned(t.upnl / t.risk, 1)}R</small>}</span>
+        <span><span className={`pill ${t.side > 0 ? 'long' : 'short'}`}>{t.side > 0 ? 'Long' : 'Short'} {t.leverage}x</span> <b>{name(t.perp)}</b>{t.auto && <small className="sec"> automatico</small>}</span>
+        <Pnl t={t} />
       </div>
+      {t.perp !== LIQ_PERP && <p className="note">La sezione ora segue solo BTC: questa posizione resta gestita fino alla chiusura.</p>}
       {t.status !== 'open' ? <div className="warn bad">Ordine inviato, posizione non ancora riconosciuta: controlla su Bitunix.</div> : <>
-        <div className="pos-grid"><span>Entrata<br /><b className="mono">{fmtPrice(t.entry)}</b></span><span>Prezzo<br /><b className="mono">{fmtPrice(t.price)}</b></span><span>Stop<br /><b className="mono down">{fmtPrice(t.stop)}</b></span><span>Target<br /><b className="mono up">{fmtPrice(t.target)}</b></span></div>
+        <div className="pos-grid"><span>Entrata<br /><b className="mono">{fmtPrice(t.entry)}</b></span><span>Prezzo<br /><Px t={t} /></span><span>Stop<br /><b className="mono down">{fmtPrice(t.stop)}</b></span><span>Target<br /><b className="mono up">{fmtPrice(t.target)}</b></span></div>
         {t.rule && <>
           <div className={`liq-phase ${t.hand ? 'hand' : t.phase}`} role="status"><b>{t.hand ? 'In mano a te' : PHASES[t.phase]}</b><small>{t.hand ? (t.hand.by === 'bitunix' ? `Su Bitunix ${t.hand.why}. L'app non sposta più lo stop.` : 'L\'app non sposta più lo stop: decidi tu.') : t.phase === 'attesa' ? `Lo stop va al pareggio (${fmtPrice(t.be)}) quando il prezzo lo supera dello ${fmtUsd(t.rule.beMargin)}%.` : t.phase === 'pareggio' ? 'Da qui, costi compresi, non dovresti più perdere.' : 'Lo stop segue il prezzo migliore e non torna indietro.'}</small></div>
           <div className="kv"><span className="sec">Profitto bloccato</span><span className={`mono ${t.locked > 0 ? 'up' : ''}`}>{t.locked === null ? 'ancora niente' : `${fmtSigned(t.locked)} USDT`}</span></div>

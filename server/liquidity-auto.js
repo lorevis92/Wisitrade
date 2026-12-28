@@ -7,7 +7,7 @@ import { D, LiqError, ordersAllowed, getLiqSettings, preview, openTrade, dayStat
 import { minutes } from './liquidity-replay.js'
 import { db, q } from './db.js'
 import { asLiq } from './rate.js'
-import { replaySignal, exitOf, autoWants, KINDS } from '../shared/liquidity.js'
+import { replaySignal, exitOf, autoWants, KINDS, LIQ_PERP } from '../shared/liquidity.js'
 
 const KEY = 'liq:auto', AU = 'liq:au:', SIM = 'liq:sim:'
 export const MODES = { off: 'Spento', record: 'Solo registra', real: 'Vero' }
@@ -25,6 +25,7 @@ export async function setAuto(mode, confirm) {
   await D.setMeta(KEY, a)
   return a
 }
+const btc = l => l.filter(t => t.perp === LIQ_PERP)
 const stats = l => { const c = l.filter(t => t.status === 'closed' && t.R !== null); return { n: l.length, open: l.filter(t => t.status === 'open').length, closed: c.length, R: c.reduce((a, t) => a + t.R, 0), pnl: c.reduce((a, t) => a + (t.pnl || 0), 0), win: c.filter(t => t.R > 0.02).length, from: l.at(-1)?.openedAt || null } }
 export const listSims = () => A.rows(SIM, 400)
 
@@ -32,10 +33,10 @@ export const listSims = () => A.rows(SIM, 400)
 export async function autoInfo() {
   const [a, s, sims, trades, st, acc] = await Promise.all([getAuto(), getLiqSettings(), listSims(), D.listTrades(), D.strategyState(), ordersAllowed() ? D.bx.account().catch(() => null) : null])
   const capital = autoCapital(s, acc, st.reserve)
-  return { ...a, allowed: ordersAllowed(), equity: acc?.equity ?? null, reserve: st.reserve, capital, set: s.capital, risk: capital === null ? null : capital * s.riskPct / 100, dayLoss: (capital ?? s.capital) * s.dayLossPct / 100, riskPct: s.riskPct, leverage: s.autoLev, max: s.autoMax, sims: stats(sims), real: stats(trades.filter(t => t.auto)) }
+  return { ...a, allowed: ordersAllowed(), equity: acc?.equity ?? null, reserve: st.reserve, capital, set: s.capital, risk: capital === null ? null : capital * s.riskPct / 100, dayLoss: (capital ?? s.capital) * s.dayLossPct / 100, riskPct: s.riskPct, leverage: s.autoLev, max: s.autoMax, sims: stats(btc(sims)), real: stats(btc(trades).filter(t => t.auto)) }
 }
 export async function autoHistory() {
-  const [sims, au] = await Promise.all([listSims(), A.rows(AU, 200)])
+  const [sims, au] = (await Promise.all([listSims(), A.rows(AU, 200)])).map(btc)
   return { sims: sims.map(({ x, ...t }) => t), simStats: stats(sims), skipped: au.filter(x => x.result === 'saltato').sort((a, b) => b.at - a.at).slice(0, 100) }
 }
 

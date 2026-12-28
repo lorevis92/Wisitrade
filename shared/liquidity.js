@@ -5,6 +5,9 @@
 import { ny } from './time.js'
 
 export const TF_MS = { '5m': 300000, '15m': 900000, '1h': 3600000, '4h': 14400000 }
+// La sezione lavora solo su BTC a 5 minuti; i segnali di altri titoli (o di BTC a 15 minuti) restano salvati, fuori da elenchi e statistiche
+export const LIQ_PERP = 'BTCUSDT', LIQ_TF = '5m'
+export const inScope = g => g?.symbol === LIQ_PERP && (g.tf || LIQ_TF) === LIQ_TF
 export const KINDS = {
   sweep: { label: 'Sweep con rifiuto', truth: 'falsa', what: 'ha bucato il livello, ha richiuso dentro e la candela dopo ha confermato' },
   falso: { label: 'Falso breakout', truth: 'falsa', what: 'è uscito dal range, è rientrato entro due candele e ha confermato' },
@@ -46,6 +49,8 @@ export function cleanLiqSettings(x = {}) {
 }
 export const exitOf = s => Object.fromEntries(Object.keys(EXIT_DEFAULTS).map(k => [k, s[k]]))
 export const tightOf = s => ({ ...exitOf(s), beMargin: s.sMargin, trailAtr: s.sAtr, trailMin: s.sMin, trailMax: s.sMax })
+// guadagno o perdita di una posizione aperta a un certo prezzo, commissioni dei due lati comprese
+export const upnlOf = (t, px) => (px > 0 ? t.side * (px - t.entry) * t.qty - t.qty * (t.entry + px) * FEE / 100 : null)
 export const CASHBACK = 30 // % delle commissioni, solo mostrato: mai contato
 
 // ---------- Uscita «Pareggio e segui» ----------
@@ -572,7 +577,7 @@ export function cleanWatch(x = {}, old = {}) {
     return null
   }).filter(Boolean)
   return {
-    tf: w.tf === '15m' ? '15m' : '5m', alerts: w.alerts !== false, kinds: KIND_LIST.filter(k => (w.kinds || []).includes(k)), minGrade: GRADES.includes(w.minGrade) ? w.minGrade : 'C',
+    tf: LIQ_TF, alerts: w.alerts !== false, kinds: KIND_LIST.filter(k => (w.kinds || []).includes(k)), minGrade: GRADES.includes(w.minGrade) ? w.minGrade : 'C',
     onlyGood: w.onlyGood === true, range: w.range !== false, sweep: w.sweep === true, cancel: w.cancel === true, manual, since: old.since || Date.now(),
   }
 }

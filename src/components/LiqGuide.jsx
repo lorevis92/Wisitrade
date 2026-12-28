@@ -101,10 +101,19 @@ export default function LiqGuide({ open }) {
     <div className="liq-guide">
       <nav className="chips" aria-label="Schede della guida">
         {CARDS.map(c => <a key={c.k} href={`#g-${c.k}`} className={`chip ${open === c.k ? 'active' : ''}`}>{c.t}</a>)}
-        <a href="#g-uscita" className="chip">Uscita</a><a href="#g-auto" className="chip">Automatico</a><a href="#g-check" className="chip">Checklist</a><a href="#g-gloss" className="chip">Glossario</a>
+        <a href="#g-live" className="chip">Prezzo</a><a href="#g-uscita" className="chip">Uscita</a><a href="#g-auto" className="chip">Automatico</a><a href="#g-check" className="chip">Checklist</a><a href="#g-gloss" className="chip">Glossario</a>
       </nav>
-      <div className="card"><p className="body" style={{ margin: 0 }}>Gli stop di tutti stanno oltre i livelli evidenti. Prima di prendere una direzione, il prezzo spesso va lì. Il metodo è uno solo: <b>aspetti che la mossa sia fatta, poi leggi la chiusura</b>. Rientra: era falsa. Resta fuori: è vera.</p></div>
+      <div className="card"><p className="body" style={{ marginTop: 0 }}>La sezione segue solo <b>BTC a 5 minuti</b> su Bitunix, con il contesto a 1 e 4 ore.</p><p className="body" style={{ margin: 0 }}>Gli stop di tutti stanno oltre i livelli evidenti. Prima di prendere una direzione, il prezzo spesso va lì. Il metodo è uno solo: <b>aspetti che la mossa sia fatta, poi leggi la chiusura</b>. Rientra: era falsa. Resta fuori: è vera.</p></div>
       <div className="liq-cards">{CARDS.map(c => <section key={c.k} id={`g-${c.k}`} className="card liq-anchor"><h2>{c.t}</h2><CardBody c={c} /></section>)}</div>
+      <section id="g-live" className="card liq-anchor">
+        <h2>Prezzo in tempo reale</h2>
+        <ul className="list">
+          <li><b>Si muove da solo.</b> Linea del prezzo, candela in corso, prezzo in alto e profitto della posizione arrivano in diretta da Bitunix.</li>
+          <li><b>m:ss sotto il prezzo.</b> È il tempo alla prossima candela, con l'ora di Bitunix.</li>
+          <li><b>I segnali no.</b> Nascono solo da candele chiuse: quello che vedi muoversi non è ancora una conferma.</li>
+          <li><b>Se il flusso cade</b> si ricollega da solo e intanto legge il prezzo ogni pochi secondi. Se il prezzo è fermo da troppo, un avviso rosa lo dice: non decidere su quel numero.</li>
+        </ul>
+      </section>
       <section id="g-uscita" className="card liq-anchor">
         <h2>Uscita «Pareggio e segui»</h2><p className="body">Vale per long e short, sulle posizioni aperte da quando è accesa.</p>
         <ul className="list">
@@ -122,7 +131,7 @@ export default function LiqGuide({ open }) {
           <li><b>Spento.</b> Decidi tu ogni entrata.</li>
           <li><b>Solo registra.</b> Nessun ordine. Segna cosa avrebbe aperto e come sarebbe finita: serve a capire se conviene.</li>
           <li><b>Vero.</b> Apre da solo i segnali che passano le tue Regole, anche ad app chiusa, con lo stop del segnale e l'uscita «Pareggio e segui». Prima di accenderlo vedi capitale, rischio e risultati registrati.</li>
-          <li><b>Non entra</b> se il segnale ha più di 2 minuti, è finito, o il prezzo si è allontanato; se c'è già una posizione sul titolo o ne hai già due aperte. Il motivo resta nello Storico.</li>
+          <li><b>Non entra</b> se il segnale ha più di 2 minuti, è finito, o il prezzo si è allontanato; se c'è già una posizione su BTC, anche tua. Il motivo resta nello Storico.</li>
           <li><b>I limiti lo fermano.</b> Perdita del giorno: niente entrate fino a domani. Due perdite di fila oltre 0,25R: pausa. A mano restano avvisi.</li>
         </ul>
         <p className="note">Spegnerlo ferma solo le nuove entrate: le posizioni aperte restano gestite. «Chiudi tutto» le chiude a mercato, solo in questa sezione.</p>

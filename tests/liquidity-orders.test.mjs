@@ -12,6 +12,7 @@ const realPerf = performance.now.bind(performance); let skew = 0; performance.no
 const pair = (symbol, x = {}) => ({ symbol, maxLeverage: 100, basePrecision: 3, minQty: 0.001, quotePrecision: 2, api: true, ...x })
 let ex, db, notes
 async function setup(o = {}, { metas = {}, accounts = [], minutes = 700, context = true } = {}) {
+  D.only = null // qui si provano le protezioni anche su altri titoli finti
   ex = fakeBitunix({ prices: { BTCUSDT: 100, NVDAUSDT: 100, NOAPIUSDT: 100 }, ...o })
   db = fakeDb({ wt_meta: [{ key: 'pairs', value: { at: Date.now(), list: [pair('BTCUSDT'), pair('NVDAUSDT'), pair('NOAPIUSDT', { api: false })] } }, ...Object.entries({ 'liq:settings': { exitOn: false }, ...metas }).map(([key, value]) => ({ key, value }))], wt_accounts: accounts, wt_positions: [], wt_subs: [] })
   __setDb(db.client); globalThis.fetch = ex.fetch; notes = []

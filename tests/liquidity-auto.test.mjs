@@ -17,7 +17,7 @@ async function setup({ mode = 'real', metas = {}, bx = {}, accounts = [], minute
   ex = fakeBitunix({ prices: Object.fromEntries(P.map(p => [p, 10000])), available: 3000, ...bx }); ex.clock = () => clock
   db = fakeDb({ wt_meta: Object.entries({ 'liq:auto': { mode, at: 1 }, ...metas }).map(([key, value]) => ({ key, value })), wt_accounts: accounts, wt_positions: [], wt_subs: [] })
   __setDb(db.client); globalThis.fetch = ex.fetch; notes = []
-  D.now = () => clock; D.wait = async ms => { clock += ms; await null }; D.notify = async p => { notes.push(p) }; D.nyInfo = () => ({ date: '2026-12-22', minutes, isWeekday: true }); D.context = async () => null; D.getPairs = async () => P.map(pair)
+  D.only = null; D.now = () => clock; D.wait = async ms => { clock += ms; await null }; D.notify = async p => { notes.push(p) }; D.nyInfo = () => ({ date: '2026-12-22', minutes, isWeekday: true }); D.context = async () => null; D.getPairs = async () => P.map(pair)
   A.opened = () => { A.n = (A.n || 0) + 1 }
 }
 let n = 0

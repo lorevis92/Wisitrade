@@ -222,15 +222,13 @@ details[open] > summary::after { transform: rotate(225deg) !important; margin-to
 .sim-progress-bar span.indet { width: 30%; animation: indet 1.3s ease-in-out infinite; } @keyframes indet { from { left: -30%; } to { left: 100%; } }
 
 /* Liquidità */
-.liq-watch, .liq-list { margin-bottom: 12px; border-radius: var(--r); background: var(--surface); overflow: hidden; }
-.liq-row { display: flex; flex-direction: column; gap: 5px; width: 100%; padding: 16px; border: 0; border-top: 1px solid var(--border-soft); background: none; text-align: left; transition: background-color .18s; } .liq-row:first-child { border-top: 0; } .liq-row:hover, .liq-sigrow:hover { background: var(--surface-alt); }
-.liq-row > .row:first-child b, .liq-row > .row:first-child .mono { font: 400 21px/1.2 var(--display); } .liq-row small { font: 400 13px var(--font-ui); }
+.liq-list { margin-bottom: 12px; border-radius: var(--r); background: var(--surface); overflow: hidden; }
+.liq-sigrow:hover { background: var(--surface-alt); }
 .liq-gauge { position: relative; height: 14px; margin-top: 4px; background: linear-gradient(var(--border), var(--border)) center / 100% 2px no-repeat; } .liq-gauge.range { background: linear-gradient(rgba(138, 150, 170, .26), rgba(138, 150, 170, .26)) center / 80% 8px no-repeat; }
 .liq-gauge::before, .liq-gauge::after { content: ''; position: absolute; top: 1px; bottom: 1px; left: 10%; width: 2px; background: var(--gold); } .liq-gauge::after { left: 90%; }
 .liq-gauge i { position: absolute; z-index: 1; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 3px var(--surface); }
-.liq-now, .liq-w { color: var(--gold-light); } .liq-w { margin-top: 8px; } .liq-last { margin: 0 2px 16px; }
-.liq-head { display: flex; align-items: center; gap: 6px; margin-bottom: 14px; } .liq-head .icon-btn { margin-left: -10px; } .liq-head > div { flex: 1; min-width: 0; } .liq-head h1 { font-size: 30px; line-height: 1.05; color: var(--gold-light); } .liq-head small { font-size: 13px; color: var(--text-muted); } .liq-head .price { font: 400 26px/1.1 var(--display); }
-.liq-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; } .liq-bar .seg { width: 150px; margin: 0; }
+.liq-w { color: var(--gold-light); } .liq-w { margin-top: 8px; }
+.liq-head { display: flex; align-items: center; gap: 6px; margin-bottom: 14px; } .liq-head > div { flex: 1; min-width: 0; } .liq-head h1 { font-size: 30px; line-height: 1.05; color: var(--gold-light); } .liq-head small { font-size: 13px; color: var(--text-muted); } .liq-head .price { font: 400 26px/1.1 var(--display); }
 .liq-stage { position: relative; } .liq-picking { position: absolute; z-index: 6; left: 0; right: 0; top: 0; margin: 0 auto; }
 .chart.is-full ~ * { visibility: hidden; }
 .liq-near { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0 16px; } .liq-near > div { display: grid; min-width: 0; } .liq-near span, .liq-near small { font-size: 13px; color: var(--text-muted); overflow-wrap: anywhere; } .liq-near b { font: 400 20px/1.3 var(--display); }
@@ -264,7 +262,7 @@ details[open] > summary::after { transform: rotate(225deg) !important; margin-to
   body { padding-bottom: 0; } .wrap { max-width: 1080px; padding: 0 28px; } main.wrap { padding-top: 28px; } .nav-top { height: 64px; } .logo { font-size: 27px; } .page-title { font-size: 44px; } .section-title { font-size: 25px; } .big { font-size: 29px; }
   .nav-links { top: env(safe-area-inset-top); bottom: auto; left: auto; right: max(28px, calc(50vw - 512px)); display: flex; align-items: center; gap: 6px; height: 64px; padding: 0; background: none; border: 0; } .nav-link { flex-direction: row; gap: 8px; min-height: 42px; padding: 0 16px; border-radius: 12px; font-size: 14.5px; } .nav-link:hover { color: var(--text); } .nav-link.active { background: var(--gold-bg); color: var(--gold-light); } .nav-link .dot { position: static; }
   .seg { max-width: 560px; } .btn { max-width: 420px; } .btns .btn, .sheet .btn, .savebar .btn, .sim-actions .btn { max-width: none; } .savebar { bottom: 16px; }
-  .chart { --h: 500px; margin: 0; } .liq-watch { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--border-soft); } .liq-row { border: 0; background: var(--surface); padding: 20px 22px; } .liq-watch > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .chart { --h: 500px; margin: 0; }
   .liq-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; } .liq-cards .card { margin: 0; } .liq-cards { margin-bottom: 14px; }
   .sheet-bg { align-items: center; padding: 24px; } .sheet { max-width: 620px; max-height: min(900px, 92dvh); border-radius: 24px; box-shadow: 0 0 0 1px var(--border-hi), 0 24px 80px rgba(0, 0, 0, .7); animation-name: pop; } .sheet.wide { max-width: 980px; }
   .out .sheet { transform: translateY(14px) !important; opacity: 0; transition: transform .17s, opacity .17s !important; } .sheet-grab { height: 16px; } .sheet-grab i { opacity: 0; }
@@ -280,3 +278,4 @@ details[open] > summary::after { transform: rotate(225deg) !important; margin-to
 .line-keys .key { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12.5px; color: var(--text-sec); } .line-keys .key b { color: var(--text); font-weight: 500; } .line-keys .key b.up { color: var(--long); }
 .liq-sigrow em { text-align: right; } .liq-sigrow em small { display: block; max-width: 46vw; font-size: 11.5px; font-weight: 400; font-style: normal; color: var(--text-muted); }
 .liq-auto h2 { margin: 0; } .liq-auto .seg { margin: 12px 0 8px; } .liq-auto.real { border: 1px solid var(--gold); } .pill.gold { background: var(--gold); color: #14100A; }
+.live-num { font-variant-numeric: tabular-nums; } .liq-state { margin-top: 12px; } .liq-state p { margin: 0 0 8px; } .liq-state .liq-near { margin: 10px 0; }
