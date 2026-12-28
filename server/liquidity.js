@@ -7,7 +7,7 @@
 import { klines, allTickers } from './bitunix.js'
 import { db, q, getMeta, setMeta } from './db.js'
 import { notifyAll } from './push.js'
-import { asLiq, usaBusy } from './rate.js'
+import { asLiq, usaBusy, cleanSlots } from './rate.js'
 import { F, followState, STALE } from './liquidity-follow.js'
 import { autoSignal, autoTick, getAuto } from './liquidity-auto.js'
 import { replaySignals, replayMap } from './liquidity-replay.js'
@@ -161,6 +161,7 @@ async function cycle({ budgetMs = 45000 } = {}) {
   const t0 = Date.now(), lock = await getMeta(LOCK)
   if (lock && t0 - lock.at < 55000) return { skipped: 'giro precedente ancora in corso' }
   await setMeta(LOCK, { at: t0 })
+  await cleanSlots()
   const out = { signals: 0, done: 0, errors: [] }
   try {
     try { out.guard = await asLiq('pos', guard) } catch (e) { out.errors.push(`posizioni: ${e.message}`) }

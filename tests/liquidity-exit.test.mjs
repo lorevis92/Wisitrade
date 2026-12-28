@@ -5,7 +5,7 @@ import { fakeDb, fakeBitunix } from './fakes.mjs'
 import { __setDb, getMeta, setMeta } from '../server/db.js'
 import { D, openTrade, guard, setHand, tradesView, withOp, raiseStop, moveTrade } from '../server/liquidity-orders.js'
 import { runFollow, F, HANDOVER } from '../server/liquidity-follow.js'
-import { R, asLiq, liqSlot } from '../server/rate.js'
+import { R, asLiq, liqSlot, cleanSlots } from '../server/rate.js'
 import { followStep, bePrice, exitPhase, replaySignal, cleanLiqSettings, exitOf, tightOf, EXIT_DEFAULTS } from '../shared/liquidity.js'
 
 process.env.BITUNIX_API_KEY = 'finta'; process.env.BITUNIX_SECRET_KEY = 'finta'; process.env.LIVE_TRADING = 'on'
@@ -40,7 +40,7 @@ function trigger() {
   }
 }
 const up = (side, bp) => 10000 * (1 + side * bp / 10000) // prezzo a bp punti base a favore
-let epoch = 0; const slHist = []; const track = () => { hooks.fetch = async (u, i) => { if (String(u).includes('/tpsl/modify_order')) slHist.push(+JSON.parse(i.body).slPrice) } }
+const clean0 = R.clean; let epoch = 0; const slHist = []; const track = () => { hooks.fetch = async (u, i) => { if (String(u).includes('/tpsl/modify_order')) slHist.push(+JSON.parse(i.body).slPrice) } }
 
 await test('pareggio netto: commissioni dei due lati e slittamento, long e short: il risultato è zero', () => {
   for (const s of [1, -1]) { const be = bePrice(s, 100, 0.06, 0.02), fill = be * (1 - s * 0.0002); assert.ok(Math.abs(s * (fill - 100) - (100 + fill) * 0.0006) < 1e-9); assert.ok(s * (be - 100) > 0.12) }
@@ -141,6 +141,7 @@ await test('limite di richieste comune: 5 al secondo in tutto, 2 con Apertura US
     for (let i = 0; i < 20; i++) { await liqSlot(kind); at.push(Math.floor(clock / 1000)) }
     assert.equal(Math.max(...Object.values(at.reduce((m, s) => ({ ...m, [s]: (m[s] || 0) + 1 }), {}))), kind === 'pos' ? max : cand)
   }
+  await setup(); await setMeta('liq:rate:1799999900:0', 1); await setMeta('liq:rate:1799999999:0', 1); R.clean = clean0; await cleanSlots(); assert.deepEqual(db.tables.wt_meta.filter(r => r.key.startsWith('liq:rate')).map(r => r.key), ['liq:rate:1799999999:0'])
   let n = 0; await setup(); R.take = async () => { n++; return true }; const bx = await import('../server/bitunix.js'); await bx.tickers(['BTCUSDT']); assert.equal(n, 0); await asLiq('pos', () => bx.tickers(['BTCUSDT'])); assert.equal(n, 1)
 })
 // candele da 1 minuto: 80 minuti piatti (ATR piccolo), poi quelle indicate [apertura, massimo, minimo, chiusura] in punti base a favore

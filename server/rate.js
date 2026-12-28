@@ -18,6 +18,7 @@ export const R = {
   clean: before => q(db().from('wt_meta').delete().like('key', 'liq:rate:%').lt('key', before)),
   busy: async () => { const [f, t] = await Promise.all([getMeta('fast:lock'), getMeta('lock:tick')]); return f?.until > Date.now() || (t?.at > 0 && Date.now() - t.at < 55000) },
 }
+export const cleanSlots = () => R.clean(`liq:rate:${Math.floor(R.now() / 1000) - 30}`).catch(() => {}) // a ogni giro del minuto
 let seen = { at: 0, v: false }, n = 0
 export async function usaBusy() {
   if (R.now() - seen.at > 1000) seen = { at: R.now(), v: await R.busy().catch(() => true) } // nel dubbio, precedenza ad Apertura USA
