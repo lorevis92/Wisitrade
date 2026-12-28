@@ -4,12 +4,14 @@
 import { useMemo, useState } from 'react'
 import ChartFrame from './ChartFrame.jsx'
 import { load, save } from '../lib/store.js'
+import { fmtPrice, fmtSigned } from '../lib/api.js'
+import { PHASES } from '@shared/liquidity.js'
 import { C, rgba } from '../lib/theme.js'
 
 const FILTERS = [['range', 'Range'], ['livelli', 'Livelli'], ['segnali', 'Segnali'], ['passati', 'Passati']]
 export const sigKey = g => g && (g.id || `${g.t}|${g.kind}|${g.side}`)
 
-export default function LiqChart({ data, sel, draft, plan, pick, onPick, onSignal, at, lifted, levels }) {
+export default function LiqChart({ data, sel, draft, plan, pick, onPick, onSignal, at, lifted, levels, trade }) {
   const [f, setF] = useState(() => ({ range: true, livelli: true, segnali: true, passati: false, ...load('liqChart', {}) }))
   const flip = k => setF(x => { const y = { ...x, [k]: !x[k] }; save('liqChart', y); return y })
   const bars = useMemo(() => (data ? (data.live ? [...data.bars, data.live] : data.bars) : null), [data])
@@ -40,14 +42,18 @@ export default function LiqChart({ data, sel, draft, plan, pick, onPick, onSigna
   }, [data, f, sel, levels])
   const lines = useMemo(() => {
     const s = plan || (sel && { entry: sel.entry, stop: sel.stop, target: sel.targets[0].p }), out = []
+    // posizione aperta: entrata, stop di adesso, pareggio netto e target (se non stai guardando un segnale o preparando un ordine)
+    if (!s && trade) out.push({ id: 'entry', price: trade.entry, color: C.ivory, dash: true }, { id: 'stop', price: trade.stop, color: C.short }, { id: 'target', price: trade.target, color: C.long, dash: !!trade.rule }, ...(trade.be && trade.phase === 'attesa' ? [{ id: 'be', price: trade.be, color: C.gold, dash: true }] : []))
     if (s) out.push({ id: 'entry', price: s.entry, color: C.ivory, dash: true }, { id: 'stop', price: s.stop, color: C.short }, { id: 'target', price: s.target, color: C.long })
     if (draft) out.push(...['top', 'bottom', 'p'].map(k => ({ id: `d-${k}`, price: draft[k], color: C.mine })))
     return out
-  }, [plan, sel, draft])
+  }, [plan, sel, draft, trade])
   const view = useMemo(() => (at ? { from: at - 60 * 300000 * (data?.tf === '15m' ? 3 : 1), to: at + 30 * 300000 * (data?.tf === '15m' ? 3 : 1) } : null), [at, data?.tf])
-  return (
+  const T = !plan && !sel && trade
+  return (<>
     <ChartFrame bars={bars} dec={dec} layer={layer} lines={lines} view={view} viewKey={data ? `${data.symbol}|${data.tf}|${at || ''}` : ''} reveal={sel?.t || null} lifted={lifted}
       picking={!!pick} onPick={onPick} onDot={d => onSignal(d.g)} label="Candele con range, livelli e segnali"
       tools={FILTERS.map(([k, t]) => <button key={k} type="button" className={`chip mini ${f[k] ? 'active' : ''}`} aria-pressed={f[k]} onClick={() => flip(k)}>{t}</button>)} />
-  )
+    {T && <div className="line-keys">{[['Entrata', C.ivory, T.entry, 1], ['Stop', C.short, T.stop], ...(T.be && T.phase === 'attesa' ? [['Pareggio', C.gold, T.be, 1]] : []), ['Target', C.long, T.target, T.rule]].map(([n, c, v, d]) => <span className="key" key={n}><i style={{ background: c }} className={d ? 'dash' : ''} /><span>{n}</span><b>{fmtPrice(v)}</b></span>)}{T.rule && <span className="key"><span>{T.hand ? 'In mano a te' : PHASES[T.phase]}</span>{T.locked !== null && <b className="up">{fmtSigned(T.locked)} USDT bloccati</b>}</span>}</div>}
+  </>)
 }

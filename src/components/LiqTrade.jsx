@@ -6,7 +6,7 @@ import { useBackClose } from '../lib/backClose.js'
 import { GuideCard } from './LiqGuide.jsx'
 import { post, fmtPrice, fmtUsd, fmtSigned } from '../lib/api.js'
 import { load, save } from '../lib/store.js'
-import { ADVICE, KINDS } from '@shared/liquidity.js'
+import { ADVICE, KINDS, PHASES } from '@shared/liquidity.js'
 
 const pct = v => `${fmtUsd(v, 2)}%`
 const name = s => s.replace(/USDT$/, '')
@@ -43,25 +43,26 @@ function TradePanel({ symbol, tf, sig, settings, allowed, picked, setPick, phase
     try {
       const r = await post('/api/liq/open', { ...body, seenPrice: p.price, ack })
       if (r.needConfirm) { setP({ ...r.preview, key }); setPhase('avvisi') }
-      else { setPhase('ordine'); setSide(null); setMsg(`${sideName(r.trade.side)} aperto a ${fmtPrice(r.trade.entry)}. Stop ${fmtPrice(r.trade.stop)} e target ${fmtPrice(r.trade.target)} attivi su Bitunix.`); onDone() }
+      else { setPhase('ordine'); setSide(null); setMsg(`${sideName(r.trade.side)} aperto a ${fmtPrice(r.trade.entry)}. ${r.trade.rule ? `Stop ${fmtPrice(r.trade.stop)} attivo su Bitunix. Da qui l'app lo sposta da sola: prima al pareggio (${fmtPrice(r.trade.be)}), poi segue il prezzo.` : `Stop ${fmtPrice(r.trade.stop)} e target ${fmtPrice(r.trade.target)} attivi su Bitunix.`}`); onDone() }
     } catch (e) { setErr(e.message); setPhase('ordine'); onDone() } finally { sending.current = false; setBusy(false); setBusyUp(false) }
   }
   if (msg) return <><p className="liq-done" role="status">{msg}</p><button className="btn" onClick={onClose}>Chiudi</button></>
   const L = side > 0 ? 'long' : 'short', no = p?.blocks || [], old = p?.key !== key // numeri di scelte precedenti: non si conferma finché non sono ricalcolati
   const nums = p && <dl className="liq-nums">
     <div className="hot"><dt>Perdi allo stop</dt><dd className="down">−{fmtUsd(p.loss)} USDT<small>{pct(p.lossPct)} del capitale</small></dd></div>
-    <div className="hot"><dt>Guadagni al target</dt><dd className="up">{fmtSigned(p.gain)} USDT<small>R:R netto <span className={p.rr >= settings.minRR ? '' : 'down'}>{p.rr === null ? '—' : fmtUsd(p.rr)}</span></small></dd></div>
+    <div className="hot"><dt>{p.rule ? 'Strada fino al target' : 'Guadagni al target'}</dt><dd className="up">{fmtSigned(p.gain)} USDT<small>R:R netto <span className={p.rr >= settings.minRR ? '' : 'down'}>{p.rr === null ? '—' : fmtUsd(p.rr)}</span></small></dd></div>
     <div><dt>Quantità</dt><dd>{p.qty}<small>{fmtUsd(p.notional, 0)} USDT</small></dd></div>
     <div><dt>Margine</dt><dd>{fmtUsd(p.margin)}<small>consigliato {fmtUsd(p.adviceMargin)}</small></dd></div>
     <div><dt>Liquidazione</dt><dd>{fmtPrice(p.liq)}<small>margine isolato</small></dd></div>
     <div><dt>Saldo libero</dt><dd>{fmtUsd(p.free)}<small>commissioni {fmtUsd(p.fees)}</small></dd></div>
   </dl>
+  const how = p?.rule && <p className="note">Uscita «Pareggio e segui»: lo stop va al pareggio netto (circa {fmtPrice(p.be)}) quando il prezzo lo supera dello {fmtUsd(p.rule.beMargin)}%, poi segue. Il target non chiude: da lì lo stop si stringe.</p>
   if (phase === 'conferma' && p) return (
     <>
       <p className="liq-real">Ordine vero su Bitunix, a mercato</p>
       <div className="liq-recap"><b className={side > 0 ? 'up' : 'down'}>{sideName(side)} {name(symbol)}</b><span>{p.leverage}x · prezzo {fmtPrice(p.price)}</span></div>
       <div className="liq-prices"><span>Stop<b className="down">{fmtPrice(p.stop)}</b></span><span>Target<b className="up">{fmtPrice(p.target)}</b></span></div>
-      {nums}
+      {nums}{how}
       {p.warnings.map(w => <div className="warn" key={w.code}>{w.text}</div>)}
       <button className={`btn liq-${L}`} disabled={busy} onClick={() => send([])}>{busy ? 'Invio…' : `Conferma ${L}`}</button>
     </>
@@ -99,7 +100,7 @@ function TradePanel({ symbol, tf, sig, settings, allowed, picked, setPick, phase
             </div>
           ))}
         </div>
-        {nums}
+        {nums}{how}
         {no.map(b => <div className="warn bad" key={b.code}>{b.text}</div>)}
         {!no.length && p.warnings.map(w => <div className="warn" key={w.code}>{w.text}</div>)}
         <button className={`btn liq-${L}`} disabled={busy || old || no.length > 0} onClick={() => setPhase('conferma')}>{old ? 'Ricalcolo…' : `Rivedi ${L}`}</button>
@@ -150,11 +151,11 @@ export function LiqPanel({ symbol, tf, sig, start = 'segnale', settings, allowed
 }
 function Layer({ on, back }) { useBackClose(on, back); return null }
 
-export function OpenTrades({ trades, onDone, onOpen }) {
+export function OpenTrades({ trades, follow, onDone, onOpen }) {
   if (!trades.length) return null
-  return <div className="card trades-open">{trades.map(t => <OpenTrade key={t.id} t={t} onDone={onDone} onOpen={onOpen} />)}</div>
+  return <div className="card trades-open">{trades.map(t => <OpenTrade key={t.id} t={t} fresh={follow ? follow.fresh : null} onDone={onDone} onOpen={onOpen} />)}</div>
 }
-function OpenTrade({ t, onDone, onOpen }) {
+function OpenTrade({ t, fresh, onDone, onOpen }) {
   const [edit, setEdit] = useState(false), [stop, setStop] = useState(''), [target, setTarget] = useState(''), [ask, setAsk] = useState(false), [busy, setBusy] = useState(false), [err, setErr] = useState(null)
   const run = async (path, body) => { if (busy) return; setBusy(true); setErr(null); try { await post(path, { id: t.id, ...body }); setEdit(false); setAsk(false); setStop(''); setTarget('') } catch (e) { setErr(e.message) } finally { setBusy(false); onDone() } }
   return (
@@ -165,6 +166,12 @@ function OpenTrade({ t, onDone, onOpen }) {
       </div>
       {t.status !== 'open' ? <div className="warn bad">Ordine inviato, posizione non ancora riconosciuta: controlla su Bitunix.</div> : <>
         <div className="pos-grid"><span>Entrata<br /><b className="mono">{fmtPrice(t.entry)}</b></span><span>Prezzo<br /><b className="mono">{fmtPrice(t.price)}</b></span><span>Stop<br /><b className="mono down">{fmtPrice(t.stop)}</b></span><span>Target<br /><b className="mono up">{fmtPrice(t.target)}</b></span></div>
+        {t.rule && <>
+          <div className={`liq-phase ${t.hand ? 'hand' : t.phase}`} role="status"><b>{t.hand ? 'In mano a te' : PHASES[t.phase]}</b><small>{t.hand ? (t.hand.by === 'bitunix' ? `Su Bitunix ${t.hand.why}. L'app non sposta più lo stop.` : 'L\'app non sposta più lo stop: decidi tu.') : t.phase === 'attesa' ? `Lo stop va al pareggio (${fmtPrice(t.be)}) quando il prezzo lo supera dello ${fmtUsd(t.rule.beMargin)}%.` : t.phase === 'pareggio' ? 'Da qui, costi compresi, non dovresti più perdere.' : 'Lo stop segue il prezzo migliore e non torna indietro.'}</small></div>
+          <div className="kv"><span className="sec">Profitto bloccato</span><span className={`mono ${t.locked > 0 ? 'up' : ''}`}>{t.locked === null ? 'ancora niente' : `${fmtSigned(t.locked)} USDT`}</span></div>
+          <div className="kv"><span className="sec">Cashback stimato, a parte</span><span className="mono">{fmtUsd(t.cashback)} USDT</span></div>
+          {!t.hand && fresh === false && <div className="warn bad">Il controllo ogni secondo è fermo: intanto protegge lo stop su Bitunix. Lo sto facendo ripartire.</div>}
+        </>}
         {t.slCheck?.state !== 'ok' && <div className="warn bad">Stop non verificato sull'ultimo controllo: guardalo su Bitunix.</div>}
         {edit && <div className="liq-fields">
           <label className="field"><span className="lab">Nuovo stop (solo più vicino)</span><input inputMode="decimal" value={stop} placeholder={String(t.stop)} onChange={e => setStop(e.target.value)} /></label>
@@ -175,6 +182,8 @@ function OpenTrade({ t, onDone, onOpen }) {
             : ask ? <><button className="btn ghost" disabled={busy} onClick={() => setAsk(false)}>No</button><button className="btn" disabled={busy} onClick={() => run('/api/liq/close')}>{busy ? 'Chiudo…' : 'Sì, chiudi a mercato'}</button></>
               : <><button className="btn ghost" onClick={() => setEdit(true)}>Stop e target</button><button className="btn ghost" onClick={() => setAsk(true)}>Chiudi subito</button></>}
         </div>
+        {!edit && !ask && (t.rule && !t.hand ? <button className="btn ghost" style={{ marginTop: 8 }} disabled={busy} onClick={() => run('/api/liq/hand', { on: true })}>Prendi in mano</button>
+          : <button className="btn ghost" style={{ marginTop: 8 }} disabled={busy} onClick={() => run('/api/liq/hand', { on: false })}>{t.hand ? 'Ridai all\'app' : 'Falla gestire all\'app'}</button>)}
       </>}
       {err && <div className="warn bad" role="alert">{err}</div>}
     </div>

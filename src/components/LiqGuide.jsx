@@ -101,10 +101,21 @@ export default function LiqGuide({ open }) {
     <div className="liq-guide">
       <nav className="chips" aria-label="Schede della guida">
         {CARDS.map(c => <a key={c.k} href={`#g-${c.k}`} className={`chip ${open === c.k ? 'active' : ''}`}>{c.t}</a>)}
-        <a href="#g-check" className="chip">Checklist</a><a href="#g-gloss" className="chip">Glossario</a>
+        <a href="#g-uscita" className="chip">Uscita</a><a href="#g-check" className="chip">Checklist</a><a href="#g-gloss" className="chip">Glossario</a>
       </nav>
       <div className="card"><p className="body" style={{ margin: 0 }}>Gli stop di tutti stanno oltre i livelli evidenti. Prima di prendere una direzione, il prezzo spesso va lì. Il metodo è uno solo: <b>aspetti che la mossa sia fatta, poi leggi la chiusura</b>. Rientra: era falsa. Resta fuori: è vera.</p></div>
       <div className="liq-cards">{CARDS.map(c => <section key={c.k} id={`g-${c.k}`} className="card liq-anchor"><h2>{c.t}</h2><CardBody c={c} /></section>)}</div>
+      <section id="g-uscita" className="card liq-anchor">
+        <h2>Uscita «Pareggio e segui»</h2><p className="body">Vale per long e short, sulle posizioni aperte da quando è accesa.</p>
+        <ul className="list">
+          <li><b>In attesa.</b> Lo stop resta quello del segnale, oltre il livello.</li>
+          <li><b>Pareggio protetto.</b> Il pareggio netto è il prezzo d'entrata più le commissioni vere e lo slittamento medio. Quando il prezzo lo supera dello 0,10%, lo stop va lì.</li>
+          <li><b>Sto seguendo.</b> Lo stop segue il prezzo migliore a 1,5 volte la volatilità, tra 0,20% e 0,35%. Non torna mai indietro.</li>
+          <li><b>Il target non chiude.</b> Quando viene raggiunto, lo stop si stringe a 0,15%.</li>
+          <li><b>Prendi in mano.</b> L'app smette di spostare lo stop, che resta su Bitunix. Succede da solo, con un avviso, se cambi la posizione direttamente su Bitunix. Se però togli lo stop, l'app lo rimette.</li>
+        </ul>
+        <p className="note">Il controllo gira ogni secondo, anche ad app chiusa. Se si ferma, protegge l'ultimo stop su Bitunix e ti avviso. In un movimento molto veloce lo stop può essere eseguito un po' oltre il suo prezzo. I valori si cambiano in Regole.</p>
+      </section>
       <section id="g-check" className="card liq-anchor">
         <h2>Checklist prima di entrare</h2><p className="body">Se una risposta è «più o meno», non si entra.</p>
         {CHECK.map(([t, n], i) => <label key={t} className="toggle"><span>{t}<div className="note">{n}</div></span><input type="checkbox" checked={ck.includes(i)} onChange={() => setCk(x => (x.includes(i) ? x.filter(y => y !== i) : [...x, i]))} /></label>)}

@@ -24,7 +24,9 @@ import { EX_LIST, DEFAULT_EX, ACCOUNT_KEYS, isEx, liveKey, kindOf, exOf, isAccou
 import { skipKey, brakeKey } from '../server/strategy.js'
 import { cmpKey } from '../server/compare.js'
 import { runLiquidity, strategyHours, liqView, liqChart, signalHistory, setWatch, saveLiqSettings } from '../server/liquidity.js'
-import { preview, openTrade, closeTrade, moveTrade } from '../server/liquidity-orders.js'
+import { preview, openTrade, closeTrade, moveTrade, setHand } from '../server/liquidity-orders.js'
+import { runFollow } from '../server/liquidity-follow.js'
+import { asLiq } from '../server/rate.js'
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status } }
 const safeEq = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b))
@@ -297,6 +299,26 @@ async function streamSim(req, res, url) {
   res.end()
 }
 
+const followLiq = opt => waitUntil(runFollow(opt).catch(e => console.error('liquidità, controllo ogni secondo', e.message)))
+
+async function liqRoute(m, path, body, url) {
+  const sym = String(body.symbol || url.searchParams.get('symbol') || '').toUpperCase()
+  if (m === 'GET') {
+    if (path === '/liq/view') { const v = await liqView(); if (v.follow && !v.follow.fresh) followLiq(); return v }
+    if (path === '/liq/chart') return liqChart(sym, url.searchParams.get('tf'), url.searchParams.get('sig'))
+    if (path === '/liq/signals') return { signals: await signalHistory() }
+  } else if (m === 'POST') {
+    if (path === '/liq/watch') return setWatch(sym, body.watch === null ? null : body.watch || {})
+    if (path === '/liq/settings') return { settings: await saveLiqSettings(body.settings || {}) }
+    if (path === '/liq/preview') return preview(body)
+    if (path === '/liq/open') { const r = await openTrade(body); if (r.trade?.rule) followLiq({ wait: true }); return r }
+    if (path === '/liq/hand') { const t = await setHand(body.id, body.on === true); if (!t.hand) followLiq({ wait: true }); return { trade: t } }
+    if (path === '/liq/close') return { trade: await closeTrade(body.id) }
+    if (path === '/liq/move') return { trade: await moveTrade(body.id, body) }
+  }
+  return null
+}
+
 // ---------- Router ----------
 async function route(req, url) {
   const m = req.method
@@ -312,6 +334,8 @@ async function route(req, url) {
     requireCron(req, url)
     const job = tick(), liq = () => runLiquidity().catch(e => console.error('liquidità', e.message))
     waitUntil(strategyHours() ? job.then(liq, liq) : liq())
+    // posizioni di Liquidità con «Pareggio e segui»: controllo ogni secondo, da subito (senza posizioni finisce qui)
+    followLiq()
     return job
   }
   // Controllo veloce dell'apertura (cron-job.org 9:29 e 9:41 New York): risponde subito e continua a lavorare
@@ -556,19 +580,8 @@ async function route(req, url) {
   // ---- Sezione Liquidità (solo con il codice di controllo; docs/liquidita.md) ----
   if (path.startsWith('/liq/')) {
     requireAdmin(req)
-    const sym = String(body.symbol || url.searchParams.get('symbol') || '').toUpperCase()
-    if (m === 'GET') {
-      if (path === '/liq/view') return liqView()
-      if (path === '/liq/chart') return liqChart(sym, url.searchParams.get('tf'), url.searchParams.get('sig'))
-      if (path === '/liq/signals') return { signals: await signalHistory() }
-    } else if (m === 'POST') {
-      if (path === '/liq/watch') return setWatch(sym, body.watch === null ? null : body.watch || {})
-      if (path === '/liq/settings') return { settings: await saveLiqSettings(body.settings || {}) }
-      if (path === '/liq/preview') return preview(body)
-      if (path === '/liq/open') return openTrade(body)
-      if (path === '/liq/close') return { trade: await closeTrade(body.id) }
-      if (path === '/liq/move') return { trade: await moveTrade(body.id, body) }
-    }
+    const r = await asLiq('pos', () => liqRoute(m, path, body, url)) // richieste a Bitunix nel limite comune (server/rate.js)
+    if (r) return r
   }
 
   // ---- Comandi admin per test ----

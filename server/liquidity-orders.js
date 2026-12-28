@@ -8,6 +8,10 @@
 //  - stop e target DENTRO l'ordine e riletti dopo: se lo stop non risulta attivo si prova una volta a metterlo, altrimenti si
 //    chiude subito e si avvisa. Lo stop si ricontrolla ogni minuto (guard);
 //  - stop mai oltre la liquidazione; dopo l'entrata lo stop si può solo avvicinare;
+//  - uscita «Pareggio e segui» (t.rule, server/liquidity-follow.js): il target non va su Bitunix; lo stop esistente si modifica, mai
+//    cancellato, e si rilegge. Ogni operazione su una posizione prende prima `liq:op:<id>`: due controlli non la toccano insieme;
+//  - modifiche fatte direttamente su Bitunix: la posizione è «presa in mano» (t.hand), l'app smette di gestirla. Se manca lo stop si
+//    rimette sempre, anche lì;
 //  - i limiti (rischio, perdita del giorno, pausa, suggerimento contrario) avvisano e chiedono una seconda conferma: non bloccano,
 //    tranne la perdita del giorno se l'opzione «blocco» è accesa.
 import * as bx from './bitunix.js'
@@ -20,7 +24,7 @@ import { bitunix } from './exchanges/bitunix.js'
 import { ASSET_MAP } from '../shared/assets.js'
 import { settingsFor, isTradingDay, tierFor, liqPriceOf } from '../shared/opening.js'
 import { ENTRY_UNTIL } from '../shared/engine.js'
-import { cleanLiqSettings, planFor, netRR, settleSignal, FEE, SLIP, KINDS, ADVICE } from '../shared/liquidity.js'
+import { cleanLiqSettings, planFor, netRR, settleSignal, exitOf, bePrice, exitPhase, CASHBACK, FEE, SLIP, KINDS, ADVICE } from '../shared/liquidity.js'
 
 export class LiqError extends Error { constructor(msg, status = 400, extra = {}) { super(msg); this.status = status; this.extra = extra } }
 export const LIQ_PREFIX = 'wl'
@@ -34,11 +38,27 @@ export const D = {
   insert: async (key, value) => !(await db().from('wt_meta').insert({ key, value })).error,
   remove: key => q(db().from('wt_meta').delete().eq('key', key)),
   listTrades: async () => (await q(db().from('wt_meta').select('key, value').like('key', `${TR}%`).order('key', { ascending: false }).limit(400))).map(r => r.value).filter(Boolean),
+  openTrades: async () => (await q(db().from('wt_meta').select('key, value').like('key', `${TR}%`).eq('value->>status', 'open'))).map(r => r.value),
   recentSignal: async perp => (await q(db().from('wt_meta').select('value').like('key', `liq:sig:%:${perp}:%`).order('key', { ascending: false }).limit(1)))[0]?.value || null,
   strategyState,
 }
 export const ordersAllowed = () => process.env.LIVE_TRADING === 'on' && D.bx.hasKeys()
 const save = t => D.setMeta(TR + t.id, t)
+export const saveTrade = save
+export const getTrade = id => D.getMeta(TR + id)
+// Una sola operazione alla volta su ogni posizione (pagina, controllo ogni secondo, controllo ogni minuto). wait = quanto aspettare il turno
+export async function withOp(id, fn, wait = 0) {
+  const key = `liq:op:${id}`
+  for (const end = D.now() + wait; ;) {
+    if (await D.insert(key, { at: D.now() })) break
+    const old = await D.getMeta(key)
+    if (old && D.now() - old.at > 60000) { await D.remove(key); continue } // rimasta da una funzione interrotta
+    if (D.now() >= end) return { busy: true }
+    await D.wait(300)
+  }
+  try { return await fn() } finally { await D.remove(key).catch(() => {}) }
+}
+const turn = async (id, fn) => { const r = await withOp(id, fn, 12000); if (r?.busy) throw new LiqError('L\'app sta aggiornando questa posizione: riprova tra un attimo', 409); return r }
 const short = p => p.replace(/USDT$/, '')
 const sideName = s => (s > 0 ? 'LONG' : 'SHORT')
 const f2 = x => (+x).toFixed(2)
@@ -164,7 +184,7 @@ export async function preview(input) {
   return {
     symbol: perp, side, price, stop, target, stopAuto: !uStop, targetAuto: !uTarget, stopWhy: uStop ? 'scelto da te' : plan.stopWhy, targetWhy: uTarget ? 'scelto da te' : plan.targets[0].why,
     leverage: lev, maxLev, margin: usedMargin, marginAsked: margin, qty, notional, loss, lossPct: loss / s.capital * 100, gain, fees: qty * (price + stop) * FEE / 100, rr, liq, adviceMargin, riskUsd, free,
-    blocks, warnings, day, capital: s.capital, dec, tick: 10 ** -(dec ?? 2), sigId: liveSig ? input.sigId : null, sigEnd: ended, sig: ref ? { kind: ref.kind, grade: ref.grade, advice: ref.advice } : null, at: D.now(),
+    blocks, warnings, day, capital: s.capital, rule: s.exitOn ? exitOf(s) : null, be: bePrice(side, price), dec, tick: 10 ** -(dec ?? 2), sigId: liveSig ? input.sigId : null, sigEnd: ended, sig: ref ? { kind: ref.kind, grade: ref.grade, advice: ref.advice } : null, at: D.now(),
   }
 }
 
@@ -198,11 +218,11 @@ async function doOpen(perp, input) {
   const sentAt = D.now()
   const t = {
     id: String(sentAt), perp, side, leverage, qty, margin: p.margin, priceAtSend: p.price, entry: p.price, stop, stop0: stop, target, risk: p.loss, capital: p.capital, rr: p.rr,
-    clientId: `${LIQ_PREFIX}${sentAt.toString(36)}`, openedAt: sentAt, status: 'sending', sigId: p.sigId, sig: p.sig, warnings: p.warnings.map(w => w.code), moves: [],
+    clientId: `${LIQ_PREFIX}${sentAt.toString(36)}`, openedAt: sentAt, status: 'sending', sigId: p.sigId, sig: p.sig, warnings: p.warnings.map(w => w.code), moves: [], rule: p.rule, slip: p.rule ? await exitSlip() : null, // l'uscita vale con i valori di adesso, anche se poi le Regole cambiano
   }
   await save(t) // registrato prima di inviare: qualunque cosa succeda dopo, il controllo ogni minuto lo ritrova
   let sendErr = null
-  try { t.orderId = String((await D.bx.openMarket({ symbol: perp, side, qty, clientId: t.clientId, slPrice: stop, tpPrice: target }))?.orderId || '') || null } catch (e) { sendErr = e }
+  try { t.orderId = String((await D.bx.openMarket({ symbol: perp, side, qty, clientId: t.clientId, slPrice: stop, ...(t.rule ? {} : { tpPrice: target }) }))?.orderId || '') || null } catch (e) { sendErr = e }
   if (sendErr && bitunix.isApiReject(sendErr.message)) await D.setMeta(NOAPI, { ...((await D.getMeta(NOAPI)) || {}), [perp]: D.now() }).catch(() => {})
   // la posizione nata dall'ordine (si cerca anche dopo un errore: la risposta può perdersi con l'ordine già eseguito)
   const pos = await findNew(t, sendErr ? 4 : 8)
@@ -213,7 +233,21 @@ async function doOpen(perp, input) {
     await D.notify({ title: `⚠ ${short(perp)}: controlla Bitunix`, body: 'Ordine inviato ma non vedo ancora la posizione. Lo stop è dentro l\'ordine; ricontrollo ogni minuto.', tag: `liqerr-${perp}`, perp })
     throw new LiqError('Ordine inviato ma la posizione non si vede ancora: controlla su Bitunix. L\'app ricontrolla ogni minuto.', 502)
   }
-  return { trade: await adopt(t, pos) }
+  return { trade: await turn(t.id, () => adopt(t, pos)) }
+}
+// Slittamento medio d'uscita in % per il pareggio netto: ultimi 30 stop veri della sezione (almeno 5), altrimenti quello misurato
+// nel Reale di Apertura USA su Bitunix per lo stesso tipo d'uscita. Mai sotto quello prudente della sezione.
+export async function exitSlip() {
+  const own = (await D.listTrades().catch(() => [])).filter(t => t.status === 'closed' && t.final && t.rule && Object.values(STOP_NAME).includes(t.reason) && t.exit > 0).slice(0, 30)
+  const avg = own.length >= 5 ? own.reduce((a, t) => a + t.side * (t.stop - t.exit) / t.stop * 100, 0) / own.length : null
+  const usa = avg === null ? (await D.getMeta('liveslip').catch(() => null))?.values?.segue : null
+  return Math.max(SLIP, avg ?? (usa?.src === 'vivo' ? usa.pct : 0))
+}
+// Pareggio netto dal prezzo d'entrata e dalla commissione d'entrata veri (se Bitunix non la dà ancora, quella normale)
+export function setBe(t, pos) {
+  const paid = Math.abs(+pos?.raw?.fee || 0) / (t.qty * t.entry) * 100
+  t.feePct = paid > 0.001 && paid < 0.3 ? paid : t.feePct || FEE
+  t.be = bePrice(t.side, t.entry, t.feePct, t.slip ?? SLIP)
 }
 async function findNew(t, tries) {
   for (let i = 0; i < tries; i++) {
@@ -227,37 +261,46 @@ const track = async (id, on) => { const l = ((await D.getMeta('liq:pos')) || [])
 
 // Posizione riconosciuta: si registra e si verificano margine isolato, stop, liquidazione e target
 async function adopt(t, pos) {
-  Object.assign(t, { status: 'open', positionId: String(pos.positionId), qty: pos.qty || t.qty, entry: pos.entry || t.priceAtSend, liqPrice: pos.liqPrice, fillAt: pos.ctime || D.now(), note: null })
+  Object.assign(t, { status: 'open', positionId: String(pos.positionId), qty: pos.qty || t.qty, entry: pos.entry || t.priceAtSend, liqPrice: pos.liqPrice, fillAt: pos.ctime || D.now(), note: null, lev0: pos.leverage || null })
+  if (t.rule) setBe(t, pos)
   await save(t); await track(t.positionId, true)
   if (pos.marginMode && pos.marginMode !== 'ISOLATION') return emergency(t, `la posizione risultava in margine ${pos.marginMode}`)
   const legs = await ensureLegs(t, 4)
   if (!legs.sl) return emergency(t, `lo stop non è attivo su Bitunix (${legs.why})`)
   if (t.liqPrice && t.side * (t.stop - t.liqPrice) <= 0) return emergency(t, 'lo stop era oltre il prezzo di liquidazione vero')
+  t.stop = legs.sl; t.slId = legs.slId
   t.slCheck = { at: D.now(), state: 'ok', sl: legs.sl, tp: legs.tp }
   await save(t)
-  if (!legs.tp) await D.notify({ title: `⚠ ${short(t.perp)}: target non attivo`, body: `Lo stop c'è, il target a ${t.target} no: mettilo dalla pagina o su Bitunix.`, tag: `liqtp-${t.id}`, perp: t.perp })
+  if (!legs.tp && !t.rule) await D.notify({ title: `⚠ ${short(t.perp)}: target non attivo`, body: `Lo stop c'è, il target a ${t.target} no: mettilo dalla pagina o su Bitunix.`, tag: `liqtp-${t.id}`, perp: t.perp })
   return t
 }
-// Legge stop e target attivi; quello che manca si rimette una volta e si rilegge
+// Legge stop e target attivi; quello che manca si rimette una volta e si rilegge. Con «Pareggio e segui» il target su Bitunix non serve
 async function ensureLegs(t, tries = 2) {
-  let sl = null, tp = null, why = 'non trovato', read = false
+  let sl = null, tp = null, slId = null, nSl = 0, why = 'non trovato', read = false
+  const need = !t.rule
   const load = async n => {
     for (let i = 0; i < n; i++) {
       if (i) await D.wait(400)
-      try { const l = await D.bx.pendingTpsl(t.perp, t.positionId); read = true; sl = l.find(x => x.sl)?.sl ?? null; tp = l.find(x => x.tp)?.tp ?? null; if (sl && tp) return } catch (e) { why = `non leggibile: ${e.message}` }
+      try {
+        const l = await D.bx.pendingTpsl(t.perp, t.positionId), s = l.filter(x => x.sl)
+        read = true; sl = s[0]?.sl ?? null; slId = s[0]?.id ?? null; nSl = s.length; tp = l.find(x => x.tp)?.tp ?? null
+        if (sl && (tp || !need)) return
+      } catch (e) { why = `non leggibile: ${e.message}` }
     }
   }
+  const out = x => ({ sl, tp, slId, nSl, read, why, ...x })
   await load(tries)
-  if (sl && tp) return { sl, tp, read }
+  if (sl && (tp || !need)) return out()
   // non leggibile: non si aggiunge niente alla cieca (sarebbe un doppione). All'apertura vale come stop non attivo, nel controllo si riprova
-  if (!read) return { sl, tp, why, read }
-  try { await D.bx.placeTpsl({ symbol: t.perp, positionId: t.positionId, sl: sl ? null : t.stop, tp: tp ? null : t.target, qty: t.qty }) } catch (e) {
+  if (!read) return out()
+  const lost = !sl
+  try { await D.bx.placeTpsl({ symbol: t.perp, positionId: t.positionId, sl: sl ? null : t.stop, tp: tp || !need ? null : t.target, qty: t.qty }) } catch (e) {
     why = e.message
     // target e stop insieme rifiutati: almeno lo stop da solo
-    if (!sl && !tp) try { await D.bx.placeTpsl({ symbol: t.perp, positionId: t.positionId, sl: t.stop, qty: t.qty }) } catch (e2) { why = e2.message }
+    if (!sl && !tp && need) try { await D.bx.placeTpsl({ symbol: t.perp, positionId: t.positionId, sl: t.stop, qty: t.qty }) } catch (e2) { why = e2.message }
   }
   await load(tries)
-  return { sl, tp, why, read }
+  return out({ placed: lost && !!sl })
 }
 // Chiusura immediata di sicurezza, con avviso; se non riesce si riprova ogni minuto
 async function emergency(t, why) {
@@ -284,16 +327,21 @@ async function closeNow(t) {
   throw err
 }
 
+const STOP_NAME = { attesa: 'stop', pareggio: 'pareggio', segue: 'stop che segue' }
+export const endNote = t => ({ title: `${short(t.perp)}: ${{ target: 'target preso', stop: 'stop preso', pareggio: 'uscita in pareggio', 'stop che segue': 'guadagno chiuso dallo stop' }[t.reason] || t.reason}`, body: `${sideName(t.side)} chiuso${t.exit ? ` a ${t.exit}` : ''} · ${t.pnl >= 0 ? '+' : ''}${f2(t.pnl ?? 0)} USDT${t.R !== null ? ` (${t.R >= 0 ? '+' : ''}${f2(t.R)}R)` : ''}`, tag: `liqend-${t.id}`, perp: t.perp })
 // Risultato vero dallo storico di Bitunix (arriva dopo qualche istante; se manca si stima e si riprova)
 async function finish(t, reason = null, tries = 3) {
   let h = null
   for (let i = 0; i < tries && !h; i++) { if (i) await D.wait(600); h = await D.bx.positionHistory(t.perp, t.positionId).catch(() => null) }
   const exit = h?.closePrice || t.exitEst || null
-  const fee = h?.fee !== null && h?.fee !== undefined ? Math.abs(h.fee) : exit ? t.qty * (t.entry + exit) * FEE / 100 : null
-  const pnl = exit ? t.side * (exit - t.entry) * t.qty - fee + (h?.funding || 0) : h?.realizedPNL ?? null
+  const fee = h?.fee !== null && h?.fee !== undefined ? Math.abs(h.fee) : exit ? (t.qty0 || t.qty) * (t.entry + exit) * FEE / 100 : null
+  const pnl = exit ? t.side * (exit - t.entry) * (t.qty0 || t.qty) - fee + (h?.funding || 0) : h?.realizedPNL ?? null
   if (!reason && exit) {
     const near = 0.2 * Math.max(Math.abs(t.entry - t.stop0), 1e-9)
-    reason = h?.liqQty > 0 ? 'liquidazione' : t.side * (exit - t.stop) <= near ? 'stop' : t.side * (exit - t.target) >= -near ? 'target' : 'chiusa su Bitunix'
+    // con «Pareggio e segui» vale anche uno stop appena mandato e non ancora riletto
+    const at = t.rule && [t.stop, ...(t.tries || [])].find(p => t.side * (exit - p) <= near && t.side * (exit - p) >= -near)
+    if (t.rule) reason = h?.liqQty > 0 ? 'liquidazione' : at || t.side * (exit - t.stop) <= near ? STOP_NAME[exitPhase({ side: t.side, stop: at || t.stop, be: t.be })] : 'chiusa su Bitunix'
+    else reason = h?.liqQty > 0 ? 'liquidazione' : t.side * (exit - t.stop) <= near ? 'stop' : t.side * (exit - t.target) >= -near ? 'target' : 'chiusa su Bitunix'
   }
   Object.assign(t, { status: 'closed', closedAt: t.closedAt || D.now(), reason: t.reason || reason || 'chiusa su Bitunix', exit, fee, funding: h?.funding ?? null, pnl, R: pnl !== null && t.risk > 0 ? pnl / t.risk : null, final: !!h, mustClose: null })
   await save(t); await track(t.positionId, false)
@@ -308,14 +356,19 @@ const openOne = async id => {
 }
 export async function closeTrade(id) {
   if (!ordersAllowed()) throw new LiqError('Ordini veri disattivati', 403)
+  return turn(String(id), async () => {
   const t = await openOne(id)
   t.exitEst = (await D.bx.tickers([t.perp]).catch(() => ({})))[t.perp]?.last || null
   const r = await closeNow(t)
   return finish(t, r.gone ? null : 'chiusa da te')
+  })
 }
 // Stop solo più vicino, mai più lontano; il target si può spostare. Riletti su Bitunix dopo la modifica.
-export async function moveTrade(id, { stop, target }) {
+export async function moveTrade(id, x) {
   if (!ordersAllowed()) throw new LiqError('Ordini veri disattivati', 403)
+  return turn(String(id), () => doMove(id, x))
+}
+async function doMove(id, { stop, target }) {
   const t = await openOne(id)
   const [pairs, tick] = await Promise.all([D.getPairs(), D.bx.tickers([t.perp])])
   const dec = pairs.find(p => p.symbol === t.perp)?.quotePrecision, price = tick[t.perp]?.last
@@ -325,6 +378,8 @@ export async function moveTrade(id, { stop, target }) {
   if (t.side * (price - ns) <= 0) throw new LiqError('Lo stop è già oltre il prezzo attuale: per uscire usa Chiudi subito')
   if (t.side * (nt - price) <= 0) throw new LiqError('Il target è già superato dal prezzo attuale')
   if (ns === t.stop && nt === t.target) return t
+  t.tries = [...(t.tries || []), ns].slice(-6)
+  await save(t)
   const legs = await D.bx.pendingTpsl(t.perp, t.positionId)
   const sameOrder = legs.find(l => l.sl && l.tp)
   if (sameOrder) await D.bx.modifyTpsl({ orderId: sameOrder.id, sl: ns, tp: nt, qty: t.qty })
@@ -332,6 +387,8 @@ export async function moveTrade(id, { stop, target }) {
     const l1 = legs.find(l => l.sl), l2 = legs.find(l => l.tp)
     if (ns !== t.stop && l1) await D.bx.modifyTpsl({ orderId: l1.id, sl: ns, qty: t.qty })
     if (nt !== t.target && l2) await D.bx.modifyTpsl({ orderId: l2.id, tp: nt, qty: t.qty })
+    // «Pareggio e segui»: il target resta solo nell'app, tranne quando la posizione è in mano a te
+    else if (nt !== t.target && t.rule && t.hand) await D.bx.placeTpsl({ symbol: t.perp, positionId: t.positionId, tp: nt, qty: t.qty })
   }
   // da qui il riferimento è quello che dice Bitunix; se lo stop non c'è si rimette, altrimenti si chiude
   const old = { stop: t.stop, target: t.target }
@@ -340,11 +397,122 @@ export async function moveTrade(id, { stop, target }) {
   if (!now.sl && now.read) return emergency(t, 'lo stop non risulta più attivo dopo la modifica')
   const tol = 10 ** -(dec ?? 6) / 2
   if (now.sl && Math.abs(now.sl - ns) > tol) t.stop = now.sl
+  t.slId = now.slId || t.slId
   if (now.tp && Math.abs(now.tp - nt) > tol) t.target = now.tp
   t.moves = [...(t.moves || []), { at: D.now(), from: old, to: { stop: t.stop, target: t.target } }].slice(-20)
   await save(t)
   if (t.stop !== ns || t.target !== nt) throw new LiqError(`Bitunix non ha accettato la modifica: valgono stop ${t.stop} e target ${t.target}`, 502)
   return t
+}
+
+// ---------- Posizioni aperte: stop, modifiche fatte su Bitunix, presa in mano ----------
+// Da chiamare sempre dentro withOp.
+export async function gone(t) {
+  t.exitEst = (await D.bx.tickers([t.perp]).catch(() => ({})))[t.perp]?.last || null
+  await finish(t)
+  await D.notify(endNote(t))
+}
+export async function closeByApp(t, price, reason) {
+  t.exitEst = price
+  const r = await closeNow(t)
+  await finish(t, r.gone ? null : reason)
+  await D.notify(endNote(t))
+}
+export const managed = t => t.status === 'open' && !!t.rule && !t.hand && !t.mustClose
+const same = (a, b) => Math.abs(a - b) <= Math.abs(b) * 1e-6
+async function takeHand(t, by, why) {
+  t.hand = { at: D.now(), by, why }
+  await save(t)
+  if (by === 'bitunix') await D.notify({ title: `${short(t.perp)}: presa in mano da te`, body: `Su Bitunix ${why}. L'app non la gestisce più: decidi tu. Stop attivo a ${t.stop}. Puoi ridarla all'app dalla pagina.`, tag: `liqhand-${t.id}`, perp: t.perp })
+}
+// Stop, target e quantità come sono su Bitunix. Stop mancante: si rimette e si avvisa (se non si riesce, si chiude). Altre modifiche: presa in mano
+export async function watchPos(t, pos) {
+  const legs = await ensureLegs(t, 1)
+  if (!legs.sl) {
+    if (!legs.read) { t.unread = (t.unread || 0) + 1; t.slCheck = { at: D.now(), state: 'non leggibile' }; await save(t); if (t.unread === 3) await D.notify({ title: `⚠ ${short(t.perp)}: stop non verificabile`, body: 'Da 3 controlli Bitunix non mi fa leggere lo stop. Controllalo tu.', tag: `liqerr-${t.id}`, perp: t.perp }); return }
+    if ((await D.bx.openPositions(t.perp)).some(x => String(x.positionId) === t.positionId)) await emergency(t, `lo stop non c'è più su Bitunix (${legs.why})`)
+    return
+  }
+  const known = [t.stop, ...(t.tries || [])].some(p => same(legs.sl, p)), was = JSON.stringify([t.stop, t.slId, t.slCheck?.state, t.be, t.unread])
+  const from = t.stop, tol = (t.qty || 0) * 1e-6, why = []
+  if (!known) why.push(`lo stop è passato da ${from} a ${legs.sl}`)
+  if (legs.nSl > 1) why.push('c\'è un secondo stop')
+  if (t.rule && legs.tp) why.push(`c'è un target a ${legs.tp}`)
+  if (pos && Math.abs(pos.qty - t.qty) > tol) why.push(`la quantità è passata da ${t.qty} a ${pos.qty}`)
+  if (pos && t.lev0 && pos.leverage && pos.leverage !== t.lev0) why.push(`la leva è passata da ${t.lev0}x a ${pos.leverage}x`)
+  t.stop = legs.sl; t.slId = legs.slId; t.unread = 0
+  if (legs.tp && !t.rule) t.target = legs.tp
+  if (pos && pos.qty < t.qty - tol) { t.qty0 ||= t.qty; t.qty = pos.qty } // chiusa in parte da te; quello che aggiungi resta tuo e l'app non lo chiude
+  if (managed(t) && !why.length && pos && exitPhase(t) === 'attesa') setBe(t, pos)
+  if (legs.placed) await D.notify({ title: `⚠ ${short(t.perp)}: stop rimesso`, body: `Su Bitunix lo stop non c'era più: l'ho rimesso a ${t.stop}. Una posizione non resta mai senza stop.`, tag: `liqsl-${t.id}`, perp: t.perp })
+  if (managed(t) && why.length) { t.slCheck = { at: D.now(), state: 'ok', sl: legs.sl, tp: legs.tp }; return takeHand(t, 'bitunix', why.join(', ')) }
+  if (was !== JSON.stringify([t.stop, t.slId, 'ok', t.be, t.unread]) || legs.placed) { t.slCheck = { at: D.now(), state: 'ok', sl: legs.sl, tp: legs.tp }; await save(t) }
+}
+// Alza (long) o abbassa (short) lo stop: si modifica quello esistente e si rilegge. Se non riesce vale quello di prima e si riprova subito.
+export async function raiseStop(id, want, price0) {
+  const t = await getTrade(id)
+  if (!t || !managed(t) || t.side * (want - t.stop) <= 0) return { skip: true }
+  const from = t.stop, phase0 = exitPhase(t)
+  let price = price0, why = null
+  for (let i = 0; i < 2; i++) {
+    if (i) price = (await D.bx.tickers([t.perp]).catch(() => ({})))[t.perp]?.last || price
+    // prezzo già oltre lo stop voluto: Bitunix lo rifiuterebbe, si esce a mercato
+    if (t.side * (price - want) <= 0) { await closeByApp(t, price, 'uscita a mercato: prezzo oltre lo stop'); return { closed: true } }
+    if (!t.slId) t.slId = (await D.bx.pendingTpsl(t.perp, t.positionId).catch(() => [])).find(x => x.sl)?.id || null
+    if (!(t.tries || []).includes(want)) { t.tries = [...(t.tries || []), want].slice(-6); await save(t) } // prima di mandarlo: se la risposta si perde, so che è mio
+    if (t.slId) try { await D.bx.modifyTpsl({ orderId: t.slId, sl: want, qty: t.qty }); why = null } catch (e) { why = e.message } else why = 'stop non trovato'
+    let legs
+    try { legs = await D.bx.pendingTpsl(t.perp, t.positionId) } catch (e) { return { why: `stop non riletto: ${e.message}` } }
+    const sl = legs.find(x => x.sl)
+    if (!sl) {
+      if (!(await D.bx.openPositions(t.perp)).some(x => String(x.positionId) === t.positionId)) return { gone: true } // chiusa mentre lo spostavo
+      t.stop = want
+      await watchPos(t, null)
+      return { ok: true }
+    }
+    t.slId = sl.id
+    if (same(sl.sl, want)) {
+      t.stop = sl.sl; t.slCheck = { at: D.now(), state: 'ok', sl: sl.sl, tp: null }
+      t.moves = [...(t.moves || []), { at: D.now(), from: { stop: from }, to: { stop: t.stop }, by: 'app' }].slice(-40)
+      await save(t)
+      if (phase0 === 'attesa') await D.notify({ title: `${short(t.perp)}: pareggio protetto`, body: `Stop portato a ${t.stop}: da qui, commissioni comprese, non dovresti più perdere. Lo stop ora segue il prezzo.`, tag: `liqbe-${t.id}`, perp: t.perp })
+      return { ok: true }
+    }
+    if (![t.stop, ...(t.tries || [])].some(p => same(sl.sl, p))) { await watchPos(t, null); return { hand: true } }
+    t.stop = sl.sl
+    why ||= `su Bitunix risulta ancora ${sl.sl}`
+  }
+  await save(t)
+  return { why }
+}
+// «Prendi in mano»: l'app smette di gestirla, lo stop attuale resta su Bitunix. «Ridai all'app»: riparte da com'è adesso su Bitunix
+export async function setHand(id, on) {
+  if (!ordersAllowed()) throw new LiqError('Ordini veri disattivati', 403)
+  return turn(String(id), async () => {
+    const t = await openOne(id)
+    if (on) { if (!t.hand) await takeHand(t, 'tu', 'decisa da te'); return t }
+    if (managed(t)) return t
+    const pos = (await D.bx.openPositions(t.perp)).find(x => String(x.positionId) === t.positionId)
+    if (!pos) throw new LiqError('La posizione non c\'è più su Bitunix')
+    const legs = await D.bx.pendingTpsl(t.perp, t.positionId), sls = legs.filter(x => x.sl)
+    if (sls.length > 1) throw new LiqError('Su Bitunix ci sono più stop: lasciane uno solo, poi riprova')
+    if (!sls.length) throw new LiqError('Lo stop non risulta su Bitunix: lo rimetto entro un minuto, poi riprova')
+    t.stop = sls[0].sl; t.slId = sls[0].id
+    if (pos.qty > t.qty * (1 + 1e-6)) throw new LiqError('Hai aggiunto quantità su Bitunix: quella parte è tua e l\'app non la gestisce. Chiudila, poi riprova')
+    // il target su Bitunix chiuderebbe la posizione: si toglie, ma lo stop non manca mai
+    const both = legs.find(x => x.sl && x.tp)
+    if (both) { await D.bx.placeTpsl({ symbol: t.perp, positionId: t.positionId, sl: t.stop, qty: t.qty }); t.slId = null }
+    for (const l of legs.filter(x => x.tp)) await D.bx.cancelStopLoss({ symbol: t.perp, orderId: l.id })
+    const s = await getLiqSettings()
+    Object.assign(t, { hand: null, backAt: D.now(), tries: [], rule: t.rule || exitOf(s), slip: t.slip ?? await exitSlip(), entry: pos.entry || t.entry, lev0: pos.leverage || t.lev0 })
+    setBe(t, pos)
+    await D.setMeta(`liq:fx:${t.id}`, null)
+    await save(t)
+    const now = await ensureLegs(t, 2)
+    if (!now.sl && now.read) return emergency(t, 'lo stop non risulta attivo')
+    if (now.sl) { t.stop = now.sl; t.slId = now.slId; await save(t) }
+    return t
+  })
 }
 
 // ---------- Controllo ogni minuto delle posizioni della sezione ----------
@@ -356,33 +524,28 @@ export async function guard() {
   if (!act.length) return { open: 0 }
   const live = await D.bx.openPositions() // se non si legge: errore, non si fa niente e si riprova tra un minuto
   const out = { open: act.length, closed: 0 }
-  for (const x of act) try {
+  for (const x of act) try { await withOp(x.id, async () => { // se un'altra operazione è in corso su questa posizione, si ripassa tra un minuto
     const t = await D.getMeta(TR + x.id) // riletta: può essere stata chiusa o modificata dalla pagina in questo momento
-    if (!t || t.status !== x.status) continue
+    if (!t || t.status !== x.status) return
     if (t.status !== 'open') {
-      if (D.now() - t.openedAt < 30000) continue // l'apertura è ancora in corso
+      if (D.now() - t.openedAt < 30000) return // l'apertura è ancora in corso
       const taken = new Set(all.map(x => x.positionId).filter(Boolean))
       const pos = live.find(x => x.symbol === t.perp && x.side === t.side && !taken.has(String(x.positionId)) && x.ctime >= t.openedAt - 2000 && x.ctime <= t.openedAt + 60000)
       if (pos) await adopt(t, pos)
       else if (D.now() - t.openedAt > 600000) { t.status = 'failed'; t.note = 'nessuna posizione nata da questo ordine'; await save(t) }
-      continue
+      return
     }
     if (!live.some(x => String(x.positionId) === t.positionId)) {
       // chiusa solo dopo due letture di fila senza (una lettura vuota per errore non chiude niente)
       t.missing = (t.missing || 0) + 1
-      if (t.missing < 2) { await save(t); continue }
-      t.exitEst = (await D.bx.tickers([t.perp]).catch(() => ({})))[t.perp]?.last || null
-      await finish(t); out.closed++
-      await D.notify({ title: `${short(t.perp)}: ${t.reason === 'target' ? 'target preso' : t.reason === 'stop' ? 'stop preso' : t.reason}`, body: `${sideName(t.side)} chiuso${t.exit ? ` a ${t.exit}` : ''} · ${t.pnl >= 0 ? '+' : ''}${f2(t.pnl ?? 0)} USDT${t.R !== null ? ` (${t.R >= 0 ? '+' : ''}${f2(t.R)}R)` : ''}`, tag: `liqend-${t.id}`, perp: t.perp })
-      continue
+      if (t.missing < 2) { await save(t); return }
+      await gone(t); out.closed++
+      return
     }
     if (t.missing) { t.missing = 0; await save(t) }
-    if (t.mustClose) { await emergency(t, t.mustClose); continue }
-    const legs = await ensureLegs(t, 1)
-    if (legs.sl) { if (t.slCheck?.state !== 'ok' || t.stop !== legs.sl) { t.stop = legs.sl; t.slCheck = { at: D.now(), state: 'ok', sl: legs.sl, tp: legs.tp }; t.unread = 0; await save(t) } continue }
-    if (!legs.read) { t.unread = (t.unread || 0) + 1; t.slCheck = { at: D.now(), state: 'non leggibile' }; await save(t); if (t.unread === 3) await D.notify({ title: `⚠ ${short(t.perp)}: stop non verificabile`, body: 'Da 3 minuti Bitunix non mi fa leggere lo stop. Controllalo tu.', tag: `liqerr-${t.id}`, perp: t.perp }); continue }
-    if ((await D.bx.openPositions(t.perp)).some(x => String(x.positionId) === t.positionId)) await emergency(t, `lo stop non c'è più su Bitunix (${legs.why})`)
-  } catch (e) { (out.errors ||= []).push(`${t.perp}: ${e.message}`) }
+    if (t.mustClose) { await emergency(t, t.mustClose); return }
+    await watchPos(t, live.find(x => String(x.positionId) === t.positionId))
+  }) } catch (e) { (out.errors ||= []).push(`${t.perp}: ${e.message}`) }
   return out
 }
 
@@ -391,7 +554,9 @@ export async function tradesView(prices = {}) {
   const all = await D.listTrades(), s = await getLiqSettings()
   const open = all.filter(t => ['open', 'unknown', 'sending'].includes(t.status)).map(t => {
     const px = prices[t.perp] ?? null
-    return { ...t, price: px, upnl: px ? t.side * (px - t.entry) * t.qty - t.qty * (t.entry + px) * FEE / 100 : null }
+    const fees = p => t.qty * (t.entry + p) * (t.feePct || FEE) / 100, ph = t.rule && t.be ? exitPhase(t) : null
+    // profitto bloccato = quanto resta se scatta lo stop di adesso, tolte commissioni e slittamento; cashback solo come stima a parte
+    return { ...t, tries: undefined, phase: ph, locked: ph && ph !== 'attesa' ? t.side * (t.stop - t.entry) * t.qty - fees(t.stop) - t.qty * t.stop * (t.slip || 0) / 100 : null, cashback: fees(px || t.entry) * CASHBACK / 100, price: px, upnl: px ? t.side * (px - t.entry) * t.qty - t.qty * (t.entry + px) * FEE / 100 : null }
   })
   return { open, closed: all.filter(t => t.status === 'closed').slice(0, 200), day: dayStats(all, s, D.now()) }
 }

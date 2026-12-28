@@ -22,14 +22,53 @@ export const FEE = 0.06, SLIP = 0.01
 export const COST_PCT = 2 * (FEE + SLIP)
 export const NARROW_X = 4 // range "stretto" se alto meno di 4 volte i costi di andata e ritorno
 
-export const LIQ_DEFAULTS = { capital: 2000, riskPct: 0.4, dayLossPct: 2, pauseMin: 20, minRR: 1.5, dayBlock: false, leverage: 7 }
-const LIMITS = { capital: [10, 1e7], riskPct: [0.05, 10], dayLossPct: [0.1, 50], pauseMin: [0, 600], minRR: [0.1, 10], leverage: [1, 200] }
+// Uscita «Pareggio e segui»: valori in % del prezzo (trailAtr = volte l'ATR). Quelli con la s iniziale sono l'uscita stretta, solo per confronto nello storico.
+export const EXIT_DEFAULTS = { beMargin: 0.1, trailAtr: 1.5, trailMin: 0.2, trailMax: 0.35, trailTight: 0.15, stopStep: 0.02 }
+export const TIGHT_DEFAULTS = { sMargin: 0.03, sAtr: 1, sMin: 0.1, sMax: 0.25 }
+export const LIQ_DEFAULTS = { capital: 2000, riskPct: 0.4, dayLossPct: 2, pauseMin: 20, minRR: 1.5, dayBlock: false, leverage: 7, exitOn: true, ...EXIT_DEFAULTS, ...TIGHT_DEFAULTS }
+const LIMITS = {
+  capital: [10, 1e7], riskPct: [0.05, 10], dayLossPct: [0.1, 50], pauseMin: [0, 600], minRR: [0.1, 10], leverage: [1, 200],
+  beMargin: [0, 5], trailAtr: [0.1, 20], trailMin: [0.02, 10], trailMax: [0.02, 10], trailTight: [0.02, 10], stopStep: [0.01, 1], sMargin: [0, 5], sAtr: [0.1, 20], sMin: [0.02, 10], sMax: [0.02, 10],
+}
 export function cleanLiqSettings(x = {}) {
-  const out = { ...LIQ_DEFAULTS, dayBlock: x?.dayBlock === true }
+  const out = { ...LIQ_DEFAULTS, dayBlock: x?.dayBlock === true, exitOn: x?.exitOn !== false }
   for (const [k, [lo, hi]] of Object.entries(LIMITS)) { const v = +x?.[k]; if (x?.[k] !== null && x?.[k] !== '' && Number.isFinite(v) && v >= lo && v <= hi) out[k] = v }
   out.leverage = Math.round(out.leverage)
+  if (out.trailMin > out.trailMax) out.trailMax = out.trailMin
+  if (out.sMin > out.sMax) out.sMax = out.sMin
   return out
 }
+export const exitOf = s => Object.fromEntries(Object.keys(EXIT_DEFAULTS).map(k => [k, s[k]]))
+export const tightOf = s => ({ ...exitOf(s), beMargin: s.sMargin, trailAtr: s.sAtr, trailMin: s.sMin, trailMax: s.sMax })
+export const CASHBACK = 30 // % delle commissioni, solo mostrato: mai contato
+
+// ---------- Uscita «Pareggio e segui» ----------
+// Pareggio netto: il prezzo a cui, pagate le commissioni vere dei due lati (fee, % per lato) e lo slittamento medio d'uscita (slip, %), il risultato è zero
+export function bePrice(side, entry, fee = FEE, slip = SLIP) {
+  const f = fee / 100, k = slip / 100
+  return side > 0 ? entry * (1 + f) / ((1 - k) * (1 - f)) : entry * (1 - f) / ((1 + k) * (1 + f))
+}
+// Un passo a ogni prezzo letto. x = { side, be, target, exit }; st = { on, best, tight }. want = stop voluto (null: si aspetta ancora il pareggio)
+export function followStep(x, st, price, atrPct) {
+  const { side, be, exit } = x, out = { on: !!st?.on, best: st?.best ?? null, tight: !!st?.tight, want: null }
+  if (x.target > 0 && side * (price - x.target) >= 0) out.tight = true
+  if (!out.on) {
+    if (side * (price - be * (1 + side * exit.beMargin / 100)) < 0) return out
+    out.on = true; out.best = price
+  }
+  if (side * (price - out.best) > 0) out.best = price
+  let d = atrPct > 0 ? Math.min(exit.trailMax, Math.max(exit.trailMin, atrPct * exit.trailAtr)) : exit.trailMax
+  if (out.tight) d = Math.min(d, exit.trailTight)
+  const trail = out.best * (1 - side * d / 100)
+  out.want = side * (trail - be) > 0 ? trail : be
+  return out
+}
+// Stato letto dallo stop vero: in attesa, pareggio protetto, sto seguendo
+export function exitPhase({ side, stop, be }) {
+  const d = side * (stop - be) / be
+  return d < -2e-5 ? 'attesa' : d < 2e-4 ? 'pareggio' : 'segue'
+}
+export const PHASES = { attesa: 'In attesa del pareggio', pareggio: 'Pareggio protetto', segue: 'Sto seguendo' }
 
 // R:R netto: guadagno al target meno i costi, diviso la perdita allo stop più i costi. 1R = perdita vera allo stop, costi compresi.
 export function netRR(entry, stop, target) {
@@ -463,6 +502,47 @@ export function followOutcome(sg, bars, tf) {
 }
 // Situazione di un segnale adesso, senza modificarlo: oltre alle candele chiuse conta quella in corso e il prezzo attuale.
 // outcome valorizzato = finito (stop, target o scaduto): va nei passati e non si suggerisce più.
+// Un segnale rivisto con candele da 1 minuto (da almeno 75 minuti prima): uscita attuale (stop o target), nuova e stretta.
+// Dentro una candela non si sa cosa è stato toccato prima: conta sempre il caso peggiore e si segna (amb).
+const M1 = 60000, M5 = 5 * M1
+export function atrPctBy5(bars1) {
+  const five = []
+  for (const b of bars1) {
+    const t = Math.floor(b.t / M5) * M5, x = five.at(-1)
+    if (x?.t === t) { x.h = Math.max(x.h, b.h); x.l = Math.min(x.l, b.l); x.c = b.c } else five.push({ t, o: b.o, h: b.h, l: b.l, c: b.c })
+  }
+  const a = atrOf(five), out = new Map()
+  five.forEach((b, i) => { if (a[i]) out.set(b.t + M5, a[i] / b.c * 100) })
+  return t => out.get(Math.floor(t / M5) * M5) ?? null // solo candele da 5 minuti già chiuse in quel momento
+}
+export function replaySignal(sg, bars1, { exit, tight, slip = SLIP }, prev = null) {
+  const { side, entry, stop: stop0 } = sg, tp = sg.targets[0].p, be = bePrice(side, entry, FEE, slip), atrAt = atrPctBy5(bars1)
+  const cIn = (FEE + SLIP) / 100, cOut = (FEE + slip) / 100, c0 = COST_PCT / 200, risk = Math.abs(entry - stop0) + (entry + stop0) * c0
+  const R = px => (side * (px - entry) - entry * cIn - px * cOut) / risk
+  const fresh = () => ({ stop: stop0, on: false, best: null, tight: false, R: null })
+  const x = prev ? structuredClone(prev) : { at: sg.at - 1, b: fresh(), n: fresh(), s: fresh() }
+  const done = (v, px, how, t) => Object.assign(v, { R: R(px), how, end: t })
+  for (const b of bars1) {
+    if (b.t <= x.at || b.t < sg.at) continue
+    x.at = b.t
+    const fav = side > 0 ? b.h : b.l, bad = side > 0 ? b.l : b.h, hit = p => side * (bad - p) <= 0, atr = atrAt(b.t), last = b.t + M1 - sg.at >= OUTCOME_MAX
+    const fill = p => (side * (b.o - p) < 0 ? b.o : p) // apertura già oltre lo stop: si esce lì
+    if (x.b.R === null) {
+      const t = side * (fav - tp) >= 0
+      if (hit(stop0)) { x.b.amb = t; done(x.b, fill(stop0), 'stop', b.t) } else if (t) done(x.b, tp, 'target', b.t); else if (last) done(x.b, b.c, 'scaduto', b.t)
+    }
+    for (const [v, e] of [[x.n, exit], [x.s, tight]]) {
+      if (v.R !== null) continue
+      const was = v.stop, r = followStep({ side, be, target: tp, exit: e }, v, fav, atr), how = p => (p === stop0 ? 'stop' : exitPhase({ side, stop: p, be }))
+      if (hit(was)) { if (r.on && !v.on) v.amb = true; done(v, fill(was), how(was), b.t); continue }
+      Object.assign(v, { on: r.on, best: r.best, tight: r.tight })
+      if (r.want !== null && side * (r.want - was) / b.c * 100 >= e.stopStep) v.stop = r.want
+      if (v.stop !== was && hit(v.stop)) { v.amb = true; done(v, v.stop, how(v.stop), b.t) } else if (last) done(v, b.c, 'scaduto', b.t)
+    }
+    if (x.b.R !== null && x.n.R !== null && x.s.R !== null) { x.done = true; break }
+  }
+  return x
+}
 export function settleSignal(g, { bars = [], live = null, price = null, tf = g.tf || '5m', now = Date.now() } = {}) {
   if (g.outcome || !g.targets?.length) return g
   const sg = followOutcome({ ...g }, live ? [...bars, live] : bars, tf)

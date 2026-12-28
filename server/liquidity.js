@@ -7,11 +7,14 @@
 import { klines, allTickers } from './bitunix.js'
 import { db, q, getMeta, setMeta } from './db.js'
 import { notifyAll } from './push.js'
+import { asLiq, usaBusy } from './rate.js'
+import { F, followState, STALE } from './liquidity-follow.js'
+import { replaySignals, replayMap } from './liquidity-replay.js'
 import { getPairs } from './pairs.js'
 import { nyInfo } from './session.js'
 import { ASSET_MAP } from '../shared/assets.js'
 import { isTradingDay } from '../shared/opening.js'
-import { advance, cleanWatch, cleanLiqSettings, followOutcome, settleSignal, wantsSignal, rangeInfo, TF_MS, KINDS, ADVICE, WATCH_DEFAULTS } from '../shared/liquidity.js'
+import { advance, atrOf, cleanWatch, cleanLiqSettings, followOutcome, settleSignal, wantsSignal, rangeInfo, TF_MS, KINDS, ADVICE, WATCH_DEFAULTS } from '../shared/liquidity.js'
 import { D as O, guard, tradesView, getLiqSettings, apiBlocked, ordersAllowed, LiqError } from './liquidity-orders.js'
 
 export const MAX_WATCH = 40
@@ -140,14 +143,26 @@ O.context = async (perp, tf) => {
   return { zones: c.zones, atr: c.atr, bars: c.bars }
 }
 
+// ATR a 5 minuti (14 candele chiuse) in % del prezzo per il controllo ogni secondo: si aggiorna in sottofondo, senza farlo aspettare
+const atr5 = new Map()
+F.atr = async perp => {
+  const now = Date.now(), want = Math.floor(now / 300000) * 300000, x = atr5.get(perp) || { at: 0, v: null, next: 0 }
+  if (x.at < want && now >= x.next && now - want > 3000) {
+    atr5.set(perp, { ...x, next: now + 10000 })
+    asLiq('candele', () => closedBars(perp, '5m', 60)).then(b => { if (b.length > 20) atr5.set(perp, { at: b.at(-1).t + 300000 >= want ? want : x.at, v: atrOf(b).at(-1) / b.at(-1).c * 100, next: Date.now() + 10000 }) }).catch(() => {})
+  }
+  return x.v
+}
+
 // ---------- Giro ogni minuto ----------
-export async function runLiquidity({ budgetMs = 45000 } = {}) {
+export const runLiquidity = opt => asLiq('candele', () => cycle(opt))
+async function cycle({ budgetMs = 45000 } = {}) {
   const t0 = Date.now(), lock = await getMeta(LOCK)
   if (lock && t0 - lock.at < 55000) return { skipped: 'giro precedente ancora in corso' }
   await setMeta(LOCK, { at: t0 })
   const out = { signals: 0, done: 0, errors: [] }
   try {
-    try { out.guard = await guard() } catch (e) { out.errors.push(`posizioni: ${e.message}`) }
+    try { out.guard = await asLiq('pos', guard) } catch (e) { out.errors.push(`posizioni: ${e.message}`) }
     // la candela appena chiusa arriva su Bitunix dopo un attimo
     const late = Date.now() % 60000
     if (late < 2500) await sleep(2500 - late)
@@ -175,6 +190,8 @@ export async function runLiquidity({ budgetMs = 45000 } = {}) {
     await Promise.all([worker(), worker(), worker()])
     out.left = queue.length
     try { out.settled = await settleByPrice(watch) } catch (e) { out.errors.push(`esiti: ${e.message}`) }
+    // storico a 1 minuto con le due uscite: ogni 10 minuti, solo se Apertura USA è ferma
+    if (new Date().getUTCMinutes() % 10 === 3 && Date.now() - t0 < 25000 && !(await usaBusy())) try { out.replay = await replaySignals() } catch (e) { out.errors.push(`storico: ${e.message}`) }
     // titoli non più seguiti con segnali ancora aperti: si completa solo l'esito, ogni quarto d'ora
     if (new Date().getUTCMinutes() % 15 === 1) for (const [perp, st] of Object.entries(states).filter(([p, x]) => !watch[p] && x.open?.length).slice(0, 5)) {
       if (Date.now() - t0 > budgetMs) break
@@ -194,7 +211,8 @@ async function allStates() {
 
 // ---------- Pagina ----------
 export async function liqView() {
-  const [watch, states, s, pairs, blocked, prices, last] = await Promise.all([
+  const [follow, watch, states, s, pairs, blocked, prices, last] = await Promise.all([
+    followState(),
     getWatch(), allStates(), getLiqSettings(), getPairs(), apiBlocked(), allTickers().catch(() => ({})), getMeta('liq:last'),
   ])
   const list = Object.entries(watch).map(([symbol, w]) => {
@@ -208,7 +226,7 @@ export async function liqView() {
     return { symbol, name: ASSET_MAP[short(symbol)]?.name || short(symbol), watch: w, price: prices[symbol] ?? st?.price ?? null, zones: st?.zones || [], ranges: st?.ranges || [], pend: (st?.eng?.pend || []).map(p => ({ type: p.type, side: p.zone.side, name: p.zone.names[0] })), last, at: st?.at || null, lastT: st?.eng?.lastT || null, err: st?.err || null, blocked: blocked[symbol] || null }
   })
   return {
-    list, settings: s, trades: await tradesView(prices), last, allowed: ordersAllowed(), max: MAX_WATCH,
+    list, settings: s, trades: await tradesView(prices), last, follow: follow?.on ? { ok: follow.ok, fresh: Date.now() - follow.at < STALE } : null, allowed: ordersAllowed(), max: MAX_WATCH,
     pairs: pairs.filter(p => /^[A-Z0-9]+USDT$/.test(p.symbol)).map(p => [p.symbol, ASSET_MAP[short(p.symbol)]?.name || '', blocked[p.symbol] ? 0 : 1]), slow: openingNow(), at: Date.now(),
   }
 }
@@ -254,10 +272,10 @@ export async function signalHistory() {
     out.push(...rows)
     if (rows.length < 1000) break
   }
-  const prices = out.some(x => !x.outcome) ? await allTickers().catch(() => ({})) : {}
+  const [prices, xs] = await Promise.all([out.some(x => !x.outcome) ? allTickers().catch(() => ({})) : {}, replayMap().catch(() => ({}))])
   return out.map(x => {
     const y = x.outcome ? x : settleSignal(x, { price: prices[x.symbol] })
-    return Object.fromEntries(LIGHT.map(k => [k, y[k] ?? null]))
+    return { ...Object.fromEntries(LIGHT.map(k => [k, y[k] ?? null])), x: xs[x.id] || null }
   })
 }
 // Segui, cambia regole o disegni, oppure smetti di seguire (watch: null)

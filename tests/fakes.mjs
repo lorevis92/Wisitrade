@@ -18,7 +18,7 @@ export function fakeDb(seed = {}) {
       upsert(rows) { st.op = 'upsert'; st.rows = Array.isArray(rows) ? rows : [rows]; return b },
       update(patch) { st.op = 'update'; st.patch = patch; return b },
       delete() { st.op = 'delete'; return b },
-      eq(k, v) { st.filters.push(r => r[k] === v); return b },
+      eq(k, v) { const [c, f] = k.split('->>'); st.filters.push(r => (f ? r[c]?.[f] : r[k]) === v); return b },
       neq(k, v) { st.filters.push(r => r[k] !== v); return b },
       in(k, vs) { st.filters.push(r => vs.includes(r[k])); return b },
       gte(k, v) { st.filters.push(r => r[k] >= v); return b },

@@ -1,6 +1,7 @@
 // Bitunix: dati di mercato pubblici (tutti gli asset, crypto e titoli) e API private per il trading.
 // Documentazione: https://www.bitunix.com/api-docs/futures/
 import crypto from 'node:crypto'
+import { liqCall, liqSlot } from './rate.js'
 
 const BASE = 'https://fapi.bitunix.com'
 const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -8,12 +9,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 // ---------- Limite richieste: max ~8 al secondo per stare sotto i 10/s di Bitunix ----------
 // La lettura dei prezzi del controllo veloce (allTickers) ha un posto in più: con gli ordini in parallelo
 // (docs/entrata-parallela.md) le chiamate firmate non la fanno mai aspettare dietro di loro. Totale sempre sotto 10/s.
+// La sezione Liquidità prima prende un posto comune a tutte le funzioni (server/rate.js) e qui ne lascia sempre liberi per Apertura USA.
 let slots = []
 async function throttle(prio = false) {
+  const liq = liqCall()
+  if (liq) await liqSlot(liq)
   for (;;) {
     const now = performance.now()
     slots = slots.filter(t => now - t < 1000)
-    if (slots.length < (prio ? 9 : 8)) { slots.push(now); return }
+    if (slots.length < (liq ? 5 : prio ? 9 : 8)) { slots.push(now); return }
     await sleep(1000 - (now - slots[0]) + 5)
   }
 }

@@ -13,7 +13,7 @@ const pair = (symbol, x = {}) => ({ symbol, maxLeverage: 100, basePrecision: 3, 
 let ex, db, notes
 async function setup(o = {}, { metas = {}, accounts = [], minutes = 700, context = true } = {}) {
   ex = fakeBitunix({ prices: { BTCUSDT: 100, NVDAUSDT: 100, NOAPIUSDT: 100 }, ...o })
-  db = fakeDb({ wt_meta: [{ key: 'pairs', value: { at: Date.now(), list: [pair('BTCUSDT'), pair('NVDAUSDT'), pair('NOAPIUSDT', { api: false })] } }, ...Object.entries(metas).map(([key, value]) => ({ key, value }))], wt_accounts: accounts, wt_positions: [], wt_subs: [] })
+  db = fakeDb({ wt_meta: [{ key: 'pairs', value: { at: Date.now(), list: [pair('BTCUSDT'), pair('NVDAUSDT'), pair('NOAPIUSDT', { api: false })] } }, ...Object.entries({ 'liq:settings': { exitOn: false }, ...metas }).map(([key, value]) => ({ key, value }))], wt_accounts: accounts, wt_positions: [], wt_subs: [] })
   __setDb(db.client); globalThis.fetch = ex.fetch; notes = []
   D.wait = async () => {}; D.notify = async p => { notes.push(p) }; D.nyInfo = () => ({ date: '2026-12-22', minutes, isWeekday: true })
   D.context = async () => (context ? { atr: 1, zones: [{ side: 1, lo: 103, hi: 103.2, w: 3, kinds: ['uguali'], names: ['massimi uguali'] }, { side: -1, lo: 98.8, hi: 99, w: 3, kinds: ['uguali'], names: ['minimi uguali'] }] } : null)
@@ -57,7 +57,7 @@ await test('perdita del giorno e pausa dopo due stop: avvisi; con l\'opzione acc
   const metas = { ...lost(1, -25), ...lost(2, -20) }
   await setup({}, { metas }); const r = await openTrade(base); const codes = r.preview.warnings.map(w => w.code)
   assert.ok(codes.includes('giorno') && codes.includes('pausa')); assert.equal((await openTrade({ ...base, ack: codes })).trade.status, 'open')
-  await setup({}, { metas: { ...metas, 'liq:settings': { dayBlock: true } } }); await assert.rejects(openTrade({ ...base, ack: codes }), /blocco è acceso/); assert.equal(opens().length, 0)
+  await setup({}, { metas: { ...metas, 'liq:settings': { dayBlock: true, exitOn: false } } }); await assert.rejects(openTrade({ ...base, ack: codes }), /blocco è acceso/); assert.equal(opens().length, 0)
   await setup({}, { metas: { ...lost(1, -3), ...lost(2, 4, 'target') } }); assert.ok(!(await preview(base)).warnings.some(w => w.code === 'pausa'))
 })
 await test('contro il suggerimento: seconda conferma, non un blocco', async () => {
