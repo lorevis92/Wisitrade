@@ -1,6 +1,6 @@
 # Sezione Liquidità
 
-Lavora solo su **BTCUSDT a 5 minuti** su Bitunix (contesto a 1 e 4 ore): sorveglia, avvisa quando la mossa è stata fatta e suggerisce. Apre Lorenzo, oppure l'automatico se Lorenzo lo mette su «Vero». È separata da Apertura USA. Metodo dal manuale «Dalla parte della liquidità» (il PDF non è nel repository, che è pubblico). L'unico confronto sullo storico è quello delle uscite, sui segnali registrati. Le soglie segnate con ◆ sono scelte di chi ha scritto il codice, non del manuale, e non sono state verificate sui risultati.
+Lavora solo su **BTCUSDT a 5 minuti** su Bitunix (contesto a 1 e 4 ore): sorveglia, avvisa quando la mossa è stata fatta e suggerisce. Apre Lorenzo, oppure l'automatico se Lorenzo lo mette su «Vero». È separata da Apertura USA. Metodo dal manuale «Dalla parte della liquidità» (il PDF non è nel repository, che è pubblico). **Risultati su BTC dal 2022 in docs/liquidita-btc.md: con queste regole la sezione è in perdita, circa −0,4R a trade, con tutte e tre le uscite.** Le soglie segnate con ◆ sono scelte di chi ha scritto il codice, non del manuale.
 
 File: `shared/liquidity.js` (motore), `server/liquidity.js` (giro ogni minuto, notifiche, dati della pagina), `server/liquidity-orders.js` (ordini), `src/pages/Liquidity.jsx`, `src/components/LiqChart.jsx`, `LiqTrade.jsx`, `LiqGuide.jsx`.
 
