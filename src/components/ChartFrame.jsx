@@ -12,17 +12,21 @@
 //  now     linea del prezzo attuale (false per le giornate finite)
 //  feed    flusso in tempo reale (lib/liveFeed.js), solo Liquidità: muove candela in corso e linea del prezzo dentro lo stesso grafico,
 //          senza passare da React, e scrive sotto il prezzo quanto manca alla prossima candela. Senza feed non cambia niente.
-//  tags    [{ id, name, price, text, color, dash, drag }] solo nella Prova: linee con nome e prezzo in un'etichetta sul bordo destro, mai
-//          sovrapposte (lib/tags.js), sempre visibili anche fuori scala; drag = si trascina, e chiama onDrag(id, prezzo, finito)
+//  tags    [{ id, name, price, color, dash, drag }] solo in Liquidità: linee con nome e prezzo in un'etichetta sul bordo destro, mai
+//          sovrapposte (lib/tags.js); se si spostano, un trattino le collega alla loro linea. Fuori dalla vista diventano una freccia sul
+//          bordo: toccandola il grafico torna a comprenderla. drag = si trascina, e chiama onDrag(id, prezzo, finito)
+//  fitKey  cosa si è aperto (segnale, ordine, posizione): quando cambia la scala si adatta UNA volta per far entrare tutte le etichette
+//  lifted  pannello aperto sotto (Sheet con see): il grafico occupa lo schermo che resta ed è sempre attivo
 //  onDot(dot) segnale toccato · onPick(prezzo) con picking attivo
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createChart, CandlestickSeries, HistogramSeries, LineStyle, CrosshairMode } from 'lightweight-charts'
+import { createChart, CandlestickSeries, HistogramSeries, LineStyle, CrosshairMode, TrackingModeExitMode } from 'lightweight-charts'
 import Icon from './Icon.jsx'
 import { attachTip } from './chartTip.js'
 import { useBackClose } from '../lib/backClose.js'
 import { C, FONT, rgba } from '../lib/theme.js'
 import { mergeBars, countdown } from '../lib/liveFeed.js'
-import { layoutTags } from '../lib/tags.js'
+import { layoutTags, priceBlock, roomFor } from '../lib/tags.js'
+import { lockPage } from '../lib/lock.js'
 
 const tz = t => Math.floor(t / 1000) - new Date(t).getTimezoneOffset() * 60
 const TAG_PAD = 96 // spazio vuoto a destra per i nomi: non stanno sopra le candele
@@ -107,10 +111,10 @@ function layerPrimitive(a) {
   return { priceAxisViews: () => (a.feed ? live : none), attached(p) { request = p.requestUpdate }, detached() { request = null }, updateAllViews() { a.tagsSoon?.() }, paneViews: () => [back, front], redraw: () => request?.() }
 }
 
-export default function ChartFrame({ bars, dec = 2, volume = false, layer = null, lines = null, view = null, viewKey = '', reveal = null, onDot = null, onPick = null, picking = false, tip = false, now = true, tools = null, feed = null, tags = null, onDrag = null, lifted = false, label = 'Grafico', empty = null }) {
+export default function ChartFrame({ bars, dec = 2, volume = false, layer = null, lines = null, view = null, viewKey = '', reveal = null, onDot = null, onPick = null, picking = false, tip = false, now = true, tools = null, feed = null, tags = null, fitKey = '', onDrag = null, lifted = false, label = 'Grafico', empty = null }) {
   const box = useRef(null), host = useRef(null), edges = useRef(null), tagBox = useRef(null), api = useRef({})
   const [touched, setTouched] = useState(false), [full, setFull] = useState(false), [custom, setCustom] = useState(false)
-  const active = touched || full || picking
+  const active = touched || full || picking || (lifted && !!feed)
   const has = !!bars?.length
   Object.assign(api.current, { feed, tags, onDrag, onDot, onPick, picking, active, view, tipOn: tip })
   useBackClose(full, () => setFull(false))
@@ -127,6 +131,8 @@ export default function ChartFrame({ bars, dec = 2, volume = false, layer = null
       timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false, rightOffset: 4 },
       crosshair: { mode: CrosshairMode.Normal, vertLine: { color: 'rgba(200,169,106,0.35)', labelBackgroundColor: '#2A2418' }, horzLine: { color: 'rgba(200,169,106,0.35)', labelBackgroundColor: '#2A2418' } },
       ...gestures(false),
+      // tenendo fermo il dito si legge il prezzo di una candela; staccandolo si torna subito a trascinare (se no il trascinamento dopo non si muove)
+      ...(a.feed ? { trackingMode: { exitMode: TrackingModeExitMode.OnTouchEnd } } : {}),
     })
     const candles = chart.addSeries(CandlestickSeries, { upColor: C.long, downColor: C.short, borderVisible: false, wickUpColor: rgba(C.long, 0.75), wickDownColor: rgba(C.short, 0.75), priceLineVisible: false, lastValueVisible: false }, 0)
     const vol = volume ? chart.addSeries(HistogramSeries, { priceFormat: { type: 'volume' }, priceLineVisible: false, lastValueVisible: false }, 1) : null
@@ -139,11 +145,21 @@ export default function ChartFrame({ bars, dec = 2, volume = false, layer = null
     a.fit = () => {
       if (!a.bars?.length) return
       const last = a.bars.length - 1, v = a.view
-      const W = chart.timeScale().width(), pad = a.tags?.length && W > 200 ? TAG_PAD / W : 0 // quota di larghezza per le etichette
+      const W = chart.timeScale().width(), pad = a.tags?.length && W > 200 ? Math.min(0.45, (a.tagW || TAG_PAD) / W) : 0 // quota di larghezza per le etichette
       const r = !v && pad ? { from: Math.max(-2, last - VISIBLE * (1 - pad)), to: last + 1 + VISIBLE * pad } : v ? { from: indexOf(a.bars, v.from), to: v.to >= a.bars[last].t ? last + 4 : indexOf(a.bars, v.to) } : { from: Math.max(-2, last - VISIBLE), to: last + 4 }
       chart.timeScale().setVisibleLogicalRange(r)
     }
-    a.auto = () => { for (const p of chart.panes()) p.priceScale('right').applyOptions({ autoScale: true }); a.time = false; a.fit(); setCustom(false); a.place() }
+    // prezzi da far entrare nella scala oltre alle candele: fissati quando si apre qualcosa, non seguono le linee che si spostano
+    a.wantAll = () => { const l = (a.tags || []).map(t => t.price); a.want = l.length ? { lo: Math.min(...l), hi: Math.max(...l) } : null; a.scale() }
+    a.scale = () => candles.applyOptions({ autoscaleInfoProvider: base => { const r = base(), w = a.want; return r?.priceRange && w ? { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, w.lo), maxValue: Math.max(r.priceRange.maxValue, w.hi) } } : r } })
+    a.include = prices => {
+      const lo = Math.min(...prices), hi = Math.max(...prices), ps = chart.priceScale('right', 0), r = priceMoved() ? ps.getVisibleRange() : null
+      a.want = a.want ? { lo: Math.min(a.want.lo, lo), hi: Math.max(a.want.hi, hi) } : { lo, hi }
+      a.scale()
+      if (r && (lo < r.from || hi > r.to)) { const x = Math.min(lo, r.from), y = Math.max(hi, r.to), m = (y - x) * 0.09; ps.setVisibleRange({ from: lo < r.from ? x - m : x, to: hi > r.to ? y + m : y }) }
+      a.place(); a.tagsSoon()
+    }
+    a.auto = () => { if (a.tags) a.wantAll(); for (const p of chart.panes()) p.priceScale('right').applyOptions({ autoScale: true }); a.time = false; a.fit(); setCustom(false); a.place() }
     const priceMoved = () => !chart.priceScale('right', 0).options().autoScale
     const check = () => setCustom(!!(a.time || priceMoved()))
 
@@ -153,13 +169,17 @@ export default function ChartFrame({ bars, dec = 2, volume = false, layer = null
       const box = tagBox.current, h = chart.panes()[0]?.getHeight() || 0
       if (!box || !a.tags?.length || !h || !a.bars?.length) return
       const y = p => candles.priceToCoordinate(p), ny = a.shown > 0 ? y(a.shown) : null, w = chart.priceScale('right', 0).width()
-      const at = layoutTags(a.tags.map(t => ({ id: t.id, y: y(t.price) ?? 0 })), ny !== null && ny > 0 && ny < h ? { top: ny - 10, bottom: ny + 27 } : null, h)
+      const block = priceBlock(ny, h), at = layoutTags(a.tags.slice(0, Math.max(1, roomFor(block, h))).map(t => ({ id: t.id, y: y(t.price) ?? 0 })), block, h)
       box.style.setProperty('--axis', `${w}px`)
       for (const el of box.children) {
+        if (el.dataset.links) continue
         const p = at[el.dataset.id], ly = el.dataset.line ? y(a.tags.find(t => t.id === el.dataset.line)?.price) : null
         if (el.dataset.line) { el.hidden = !(ly > 0 && ly < h); el.style.transform = `translateY(${ly}px)`; continue }
-        if (!p) continue
+        const link = box.querySelector(`path[data-to="${el.dataset.id}"]`)
+        if (!p) { el.style.visibility = 'hidden'; link?.setAttribute('d', ''); continue }
         el.style.transform = `translateY(${p.y}px)`; el.dataset.out = p.out || ''; el.style.visibility = 'visible'
+        const ty = y(a.tags.find(t => t.id === el.dataset.id)?.price), x = box.clientWidth - el.offsetWidth - 1
+        link?.setAttribute('d', !p.out && Math.abs(ty - p.y) > 2 ? `M${x - 16} ${ty}h4L${x} ${p.y}` : '')
       }
     }
     a.tagsSoon = () => { if (a.tags?.length) { cancelAnimationFrame(rafT); rafT = requestAnimationFrame(a.placeTags) } }
@@ -329,7 +349,25 @@ export default function ChartFrame({ bars, dec = 2, volume = false, layer = null
     a.place?.(); a.tagsSoon?.()
   }, [lines, tags, bars, has, now])
   // spazio a destra per le etichette quando compaiono, solo se non hai spostato la vista
-  useEffect(() => { const a = api.current; if (has && !a.time) { a.userAt = 0; a.fit?.() } }, [!!tags?.length, has])
+  const names = (tags || []).map(t => t.id).join()
+  useEffect(() => {
+    const a = api.current
+    if (!tags || !a.chart) return
+    a.tagW = names ? Math.max(0, ...[...tagBox.current.querySelectorAll('.tag')].map(el => el.offsetWidth)) - a.chart.priceScale('right', 0).width() + 24 : 0
+    if (has && !a.time) { a.userAt = 0; a.fit?.() }
+  }, [names, has])
+  // si è aperto qualcosa: una volta sola la scala fa entrare tutte le linee. Tornando a una posizione già vista, la vista spostata da me resta
+  useEffect(() => {
+    const a = api.current
+    if (!tags || !a.chart) return
+    a.seen ||= new Set()
+    if (a.fitDone !== fitKey) { a.want = null; a.fitDone = null; if (!names) a.scale() }
+    if (!names || !has || a.fitDone === fitKey) return
+    a.fitDone = fitKey
+    const moved = !a.chart.priceScale('right', 0).options().autoScale
+    if (moved && a.seen.has(fitKey)) return
+    a.seen.add(fitKey); a.include(tags.map(t => t.price))
+  }, [fitKey, names, has])
   // trascinamento di un'etichetta (o della sua linea, con il mouse)
   const grab = id => e => {
     const a = api.current
@@ -338,9 +376,11 @@ export default function ChartFrame({ bars, dec = 2, volume = false, layer = null
     const el = e.currentTarget, r = host.current.getBoundingClientRect(), h = a.chart.panes()[0].getHeight(), off = e.clientY - r.top - (a.candles.priceToCoordinate(a.tags.find(t => t.id === id).price) ?? e.clientY - r.top)
     const price = ev => a.candles.coordinateToPrice(Math.max(2, Math.min(h - 2, ev.clientY - r.top - (Math.abs(off) < 60 ? off : 0))))
     let moved = false
+    a.dragged = 0
     el.setPointerCapture(e.pointerId)
-    const mv = ev => { if (!moved && Math.abs(ev.clientY - e.clientY) < 4) return; moved = true; const p = price(ev); if (p > 0) a.onDrag(id, Number(p.toFixed(a.dec)), false) }
-    const up = ev => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); if (moved) { const p = price(ev); if (p > 0) a.onDrag(id, Number(p.toFixed(a.dec)), true) } }
+    let last = 0 // gesto interrotto dal telefono: vale l'ultimo punto toccato, non le coordinate vuote dell'interruzione
+    const mv = ev => { if (!moved && Math.abs(ev.clientY - e.clientY) < 4) return; moved = true; a.dragged = Date.now(); const p = last = price(ev); if (p > 0) a.onDrag(id, Number(p.toFixed(a.dec)), false) }
+    const up = ev => { el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); if (moved) { const p = ev.type === 'pointercancel' ? last : price(ev); if (p > 0) a.onDrag(id, Number(p.toFixed(a.dec)), true) } }
     el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up)
   }
 
@@ -370,13 +410,14 @@ export default function ChartFrame({ bars, dec = 2, volume = false, layer = null
   useEffect(() => {
     if (!full) return
     const o = document.documentElement.style.overflow, esc = e => { if (e.key === 'Escape' && !document.querySelector('.sheet-bg.see')) { e.stopImmediatePropagation(); setFull(false) } }
+    const free = feed ? lockPage() : null
     document.documentElement.style.overflow = 'hidden'; window.addEventListener('keydown', esc, true)
-    return () => { document.documentElement.style.overflow = o; window.removeEventListener('keydown', esc, true) }
+    return () => { free?.(); document.documentElement.style.overflow = o; window.removeEventListener('keydown', esc, true) }
   }, [full])
   const wake = useCallback(e => { if (!api.current.tapAt?.(e.clientX, e.clientY)) setTouched(true) }, [])
 
   return (
-    <div ref={box} className={`chart ${active ? 'is-active' : ''} ${full ? 'is-full' : ''} ${lifted ? 'is-lifted' : ''} ${picking ? 'is-picking' : ''}`} onPointerDown={() => { if (fine()) setTouched(true) }}>
+    <div ref={box} className={`chart ${feed ? 'is-liq' : ''} ${active ? 'is-active' : ''} ${full ? 'is-full' : ''} ${lifted ? 'is-lifted' : ''} ${picking ? 'is-picking' : ''}`} onPointerDown={() => { if (fine()) setTouched(true) }}>
       <div className="chart-tools">
         <div className="chart-tools-in">{tools}</div>
         <button type="button" className="icon-btn" onClick={() => setFull(f => !f)} aria-label={full ? 'Esci da tutto schermo' : 'Grafico a tutto schermo'}><Icon name={full ? 'shrink' : 'expand'} size={18} /></button>
@@ -385,8 +426,9 @@ export default function ChartFrame({ bars, dec = 2, volume = false, layer = null
         <div ref={host} className="chart-host" />
         <div ref={edges} className="chart-edges" aria-hidden="true" />
         {tags?.length > 0 && <div ref={tagBox} className="chart-tags">
+          <svg data-links="1" aria-hidden="true">{tags.map(t => <path key={t.id} data-to={t.id} stroke={t.color} />)}</svg>
           {tags.filter(t => t.drag).map(t => <i key={`l-${t.id}`} className="tag-line" data-line={t.id} onPointerDown={grab(t.id)} />)}
-          {tags.map(t => <div key={t.id} data-id={t.id} className={`tag ${t.drag ? 'drag' : ''}`} style={{ '--c': t.color }} onPointerDown={t.drag ? grab(t.id) : undefined}><span>{t.name}</span><b>{t.price.toFixed(dec)}</b></div>)}
+          {tags.map(t => <div key={t.id} data-id={t.id} className={`tag ${t.drag ? 'drag' : ''}`} style={{ '--c': t.color }} onPointerDown={t.drag ? grab(t.id) : undefined} onClick={e => { const a = api.current; if (e.currentTarget.dataset.out && Date.now() - (a.dragged || 0) > 400) a.include([t.price]) }}><span>{t.name}</span><b>{t.price.toFixed(dec)}</b></div>)}
         </div>}
         {!active && has && <button type="button" className="chart-veil" onClick={wake} aria-label="Attiva il grafico" />}
         {!has && <div className="empty">{empty || 'Carico le candele…'}</div>}

@@ -1,6 +1,7 @@
 // Sezione Liquidità (tutti i titoli di Bitunix, a 5 minuti): l'app sorveglia range e livelli, avvisa a mossa fatta e suggerisce.
 // Si apre sul grafico dell'ultimo titolo guardato, con sotto stato, posizione aperta e segnali.
 // Regole in docs/liquidita.md. Separata da Apertura USA. Indirizzi: ?tab=prova|storico|guida|regole; ?s= titolo, ?sig= apre un segnale, ?t= un momento del grafico.
+import { lineTags } from '../lib/tags.js'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { get, post, fmtPrice, fmtUsd, fmtSigned, ago } from '../lib/api.js'
@@ -96,7 +97,7 @@ function Title({ view, symbol, params, reload, onTitle }) {
   }, [fetchIt, reload])
   const all = useMemo(() => (d ? [...d.signals, ...d.warm, ...(d.focus ? [d.focus] : [])] : []), [d])
   const sig = useMemo(() => (panel?.sig ? all.find(x => keyOf(x) === keyOf(panel.sig)) || panel.sig : null), [panel, all]) // sempre l'ultima situazione del segnale
-  const open = useCallback((s, start = 'segnale') => { setPanel({ sig: s, start, n: Date.now() }); setDraft(null); setPicked(null); setTimeout(() => stage.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 260) }, []) // si scorre dopo che il grafico si è ristretto
+  const open = useCallback((s, start = 'segnale') => { setPanel({ sig: s, start, n: Date.now() }); setDraft(null); setPicked(null)}, [])
   const close = useCallback(() => { setPanel(null); setPick(null); setPlan(null) }, [])
   // arrivo da una notifica o dallo storico: si apre subito il pannello di quel segnale
   useEffect(() => { if (sigId && d?.focus && shown.current !== sigId) { shown.current = sigId; open(d.focus) } }, [sigId, d, open])
@@ -105,6 +106,12 @@ function Title({ view, symbol, params, reload, onTitle }) {
     const z = d.zones.filter(x => !x.range)
     return [z.filter(x => x.side > 0 && x.hi > d.price).sort((a, b) => a.hi - b.hi)[0], z.filter(x => x.side < 0 && x.lo < d.price).sort((a, b) => b.lo - a.lo)[0]]
   }, [d])
+  // linee con nome e prezzo: ordine in preparazione, segnale guardato o posizione aperta. Il target è un riferimento se non chiude la posizione
+  const trade = view.trades.open.find(t => t.perp === symbol && t.status === 'open') || null
+  const tags = useMemo(() => {
+    const t = trade, own = t && (!t.rule || (t.hand && t.moves?.some(m => m.from?.target !== m.to?.target)))
+    return lineTags({ sig, order: plan, draft, px: d?.price, pos: t && { side: t.side, entry: t.entry, stop: t.stop, be: t.be, rise: t.hand ? null : t.rise, liq: t.liq, target: own || t.sigId ? t.target : null, ref: !own } })
+  }, [sig, plan, draft, trade, d?.price])
   const list = useMemo(() => [...(d?.signals || []), ...(d?.warm || [])].sort((a, b) => b.t - a.t), [d]), act = list.filter(x => !x.outcome), past = list.filter(x => x.outcome).slice(0, 20)
   const fresh = act.find(x => x.id && Date.now() - x.at < 3600000) || null
   const w = d?.watch, manual = w?.manual || []
@@ -129,7 +136,7 @@ function Title({ view, symbol, params, reload, onTitle }) {
       {err && <div className="warn bad">{err}</div>}
       <div ref={stage} className="liq-stage">
         {drawPick && <div className="liq-picking" role="status"><span>{{ top: 'Tocca il bordo alto', bottom: 'Ora tocca il bordo basso', p: 'Tocca il livello' }[pick]}</span><button className="chip" onClick={() => setPick(null)}>annulla</button></div>}
-        <Suspense fallback={<div className="chart"><div className="chart-tools" /><div className="chart-area" /></div>}><LiqChart data={d} sel={sig} draft={draft} plan={plan} pick={pick} onPick={onPick} onSignal={open} at={t0} levels={levels} trade={mine.find(t => t.status === 'open') || null} lifted={!!panel && !pick} /></Suspense>
+        <Suspense fallback={<div className="chart"><div className="chart-tools" /><div className="chart-area" /></div>}><LiqChart data={d} sel={sig} tags={tags} fitKey={panel ? `p${panel.n}${plan ? 'o' : ''}` : trade ? `t${trade.id}` : ''} pick={pick} onPick={onPick} onSignal={open} at={t0} levels={levels} lifted={!!panel} /></Suspense>
       </div>
       {!d && <OpenTrades trades={view.trades.open} symbol={symbol} onTitle={onTitle} follow={view.follow} onDone={reload} />}
       {d && <>

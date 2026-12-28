@@ -155,7 +155,7 @@ export async function openPaper({ symbol, side, leverage, margin, sigId = null, 
     const sg = k.sig && k.sig.side === side ? k.sig : null
     let id = now
     while (a.ps.some(t => t.id === String(id))) id++ // due titoli aperti nello stesso istante
-    const t = paperOpen(quote, { id: String(id), perp: symbol, now, rule: exitOf(k.s), dec: k.dec, src: sg ? 'segnale' : 'idea', sig: sg && { id: sg.id, kind: sg.kind, grade: sg.grade }, why: st.why })
+    const t = paperOpen(quote, { id: String(id), perp: symbol, now, rule: exitOf(k.s), dec: k.dec, src: sg ? 'segnale' : 'idea', sig: sg && { id: sg.id, kind: sg.kind, grade: sg.grade, target: sg.targets?.[0]?.p ?? null }, why: st.why })
     a.ps.push(t)
     return t
   })

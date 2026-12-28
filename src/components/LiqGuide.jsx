@@ -141,6 +141,7 @@ export default function LiqGuide({ open }) {
           <li><b>Più posizioni insieme,</b> una per titolo, fino al massimo scelto in Regole. Il saldo è comune: il margine usato si toglie da quello libero.</li>
           <li><b>Paghi il prezzo vero.</b> Compri a quanto chiede chi vende e vendi a quanto offre chi compra: un titolo con pochi scambi costa di più, come nella realtà.</li>
           <li><b>Lo stop si muove da solo,</b> senza target. Lo stop va al pareggio, poi segue, anche ad app chiusa.</li>
+          <li><b>Grafico e pannello insieme.</b> A pannello aperto il grafico si usa come sempre. Trascina la maniglia per ridurre il pannello, tenerlo a metà o quasi intero. Se una linea esce dalla vista, tocca la sua freccia.</li>
           <li><b>Trascini lo stop.</b> Prendi la sua etichetta sul grafico, guardi quanto perderesti, poi tocchi «Sposta». Da lì è manuale. Puoi anche allontanarlo: resta segnato nello storico.</li>
           <li><b>«Torna automatico»</b> tiene il più favorevole tra il tuo stop e quello calcolato.</li>
           <li><b>«Chiudi ora»</b> chiude al primo tocco. Poi l'app continua a seguire quel trade, per dirti come sarebbe finito con lo stop.</li>

@@ -94,7 +94,7 @@ Scheda «Prova», azzurra (`--prova`, colore usato solo lì), con la scritta PRO
 - **Funding** con tariffa, orario e prezzo veri di Bitunix. **Liquidazione** in margine isolato: si perdono margine e commissione d'entrata. Si guarda l'ultimo prezzo, mentre Bitunix usa il mark price.
 - **Chiusi da me.** Ogni 5 minuti si guarda come sarebbero finiti lasciando fare allo stop com'era in quel momento, per 7 giorni al massimo.
 - **Storico.** Vinto o perso oltre ±0,1R, pareggio in mezzo. 1R è la perdita allo stop iniziale, anche se poi lo stop viene allontanato. «Ricomincia da 2000» archivia la prova.
-- **Etichette del grafico** (`src/lib/tags.js`): nome nello spazio vuoto a destra, prezzo sulla scala; si spostano per non sovrapporsi e restano sul bordo se sono fuori scala. Liquidazione solo se vicina: entro l'1,5% dal prezzo o tre volte la distanza dello stop.
+- **Etichette del grafico**: come nel Reale (sotto, «Grafico e pannello»).
 - **Notifiche** con PROVA nel titolo: pareggio protetto dallo stop automatico, posizione chiusa.
 
 ## Automatico
@@ -116,7 +116,11 @@ Scheda «Prova», azzurra (`--prova`, colore usato solo lì), con la scritta PRO
 
 ## Grafico e pannello
 - Il grafico si crea una volta sola: gli aggiornamenti non spostano vista né zoom. Si trascina in ogni direzione, si pizzica, si allarga la scala dei prezzi dall'asse; «Auto» torna alla vista normale; c'è lo schermo intero. Sul telefono il primo tocco lo attiva, così il dito può ancora scorrere la pagina.
-- Vista di base: range attuale, livello più vicino sopra e sotto, segnali attivi (pallini) e i tuoi disegni. Filtri Range, Livelli, Segnali, Passati (spento), ricordati sul dispositivo. Entrata, stop e target solo per il segnale scelto; se sono fuori scala c'è una freccia sul bordo.
+- Vista di base: range attuale, livello più vicino sopra e sotto, segnali attivi (pallini) e i tuoi disegni. Filtri Range, Livelli, Segnali, Passati (spento), ricordati sul dispositivo.
+- **Schermo diviso** (`Sheet.jsx` con `see`, `src/lib/split.js`, `src/lib/lock.js`): con un pannello aperto il grafico occupa lo spazio sopra ed è sempre attivo, anche a schermo intero; il pannello scorre solo dentro di sé e la pagina sta ferma, senza ingrandirsi. Toccare il grafico non chiude: si chiude con la X, trascinando in basso o con Indietro.
+- **Tre altezze** dalla maniglia (o toccandola): ridotto (titolo, lato, risultato, pulsante principale), metà, quasi intero. Al grafico restano sempre almeno 168 pixel. Da ridotto non si conferma mai un ordine vero: la conferma e gli avvisi riaprono il pannello.
+- **Linee con nome e prezzo** (`lineTags` in `src/lib/tags.js`), uguali in Prova e Reale. Segnale: entrata, stop, pareggio, target (e lo stop della tua posizione, se c'è). Ordine: entrata, stop, pareggio, liquidazione se vicina (entro l'1,5% dal prezzo o tre volte la distanza dello stop). Posizione: entrata, stop, pareggio, «Stop sale» (prezzo da cui lo stop si muove), liquidazione se vicina, e «Target riferimento» tratteggiato solo se nasce da un segnale. Senza «Pareggio e segui» il target chiude davvero: linea piena, «Target».
+- Le etichette stanno nello spazio a destra e non si sovrappongono: se si spostano, un trattino le collega alla linea. All'apertura la scala si adatta una volta per farle entrare tutte, poi resta com'è. Una linea fuori vista diventa una freccia sul bordo: toccandola il grafico torna a comprenderla.
 - Il tocco su un segnale (grafico, elenco, storico o notifica) apre il pannello: spiegazione, poi ordine, poi conferma. Indietro chiude una schermata alla volta.
 
 ## Notifiche

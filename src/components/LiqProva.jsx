@@ -6,15 +6,15 @@ import { get, post, fmtPrice, fmtUsd, fmtSigned } from '../lib/api.js'
 import { load, save } from '../lib/store.js'
 import { feed, useLive } from '../lib/live.js'
 import { useQuotes, useStopDue, useTicks } from '../lib/quotes.js'
-import { C } from '../lib/theme.js'
+import { lineTags } from '../lib/tags.js'
 import { KINDS, PHASES } from '@shared/liquidity.js'
 import { paperQuote, paperStats, paperPhase, netAt, upnlAt, byTitle, byGroup, resultOf, HOW_NAME } from '@shared/paper.js'
 import { shortOf, groupOf, GROUPS as TITLE_GROUPS } from '@shared/titles.js'
 import Head from './LiqHead.jsx'
-import Sheet from './Sheet.jsx'
+import Sheet, { Mini } from './Sheet.jsx'
 import Table from './Table.jsx'
 import PushPanel from './PushPanel.jsx'
-import { SignalInfo } from './LiqTrade.jsx'
+import { SignalInfo, SignalMini } from './LiqTrade.jsx'
 import { TitleFilter } from './LiqTitles.jsx'
 import LiqMoves, { lagText, closeLag } from './LiqMoves.jsx'
 import ProvaCurve from './ProvaCurve.jsx'
@@ -56,16 +56,18 @@ function Order({ name, side, setSide, sig, plan, live, err, busy, onOpen, onQuot
   const q = plan && px > 0 ? paperQuote({ side, lev: num(lev) || plan.lev, margin: num(mg) }, { ...plan, price: px, book, stop: st.stop }) : null
   useEffect(() => { if (q) onQuote({ entry: q.entry, stop: q.stop, be: q.be, liq: q.liq }) }, [side, st?.stop, q?.entry.toPrecision(7), q?.liq?.toPrecision(5)])
   useEffect(() => () => onQuote(null), [])
-  const L = side > 0 ? 'long' : 'short'
+  const L = side > 0 ? 'long' : 'short', go = () => onOpen({ side, leverage: q.lev, margin: num(mg) || q.advice, sigId: sig?.id || null, seen: q.stop })
+  const read = !q || err || q.blocks.length > 0 || q.over || plan.busy || q.spread > 0.05 // c'è qualcosa da leggere prima: da ridotto non si apre
   return (
     <>
+      <Mini>{open => <><span><b className={side > 0 ? 'up' : 'down'}>{sideName(side)} {name}</b><small>{q ? <>Perdi <b className="down">{fmtUsd(q.loss)} USDT</b> finti</> : 'Conto finto'}</small></span>{read ? <button className="btn pv-btn" onClick={open}>Leggi</button> : <button className={`btn liq-${L}`} disabled={busy} onClick={go}>{busy ? 'Apro…' : `Apri ${L}`}</button>}</>}</Mini>
       <p className="pv-fake">Conto finto: nessun ordine vero</p>
       <div className="liq-sides">{[1, -1].map(x => <button key={x} className={`${x > 0 ? 'long' : 'short'} ${side === x ? 'on' : ''}`} aria-pressed={side === x} disabled={busy} onClick={() => setSide(x)}>{sideName(x)}{sig?.side === x && !sig.outcome && <small>lato del segnale</small>}</button>)}</div>
       {err && <div className="warn bad" role="alert">{err}</div>}
       {!q ? !err && <p className="note">Calcolo stop e numeri…</p> : <>
         <div className="liq-fields pv-two">
           <label className="field"><span className="lab">Leva{q.maxLev ? ` (max ${q.maxLev}x)` : ''}</span><input inputMode="numeric" value={lev} onChange={e => { setLev(e.target.value); if (num(e.target.value)) save('pvLev', num(e.target.value)) }} /></label>
-          <label className="field"><span className="lab">Margine USDT</span><input inputMode="decimal" value={mg} placeholder={q.advice ? `consigliato ${q.advice}` : ''} onChange={e => setMg(e.target.value)} /></label>
+          <label className="field"><span className="lab">Margine USDT</span><input inputMode="decimal" value={mg} placeholder={q.advice ? String(q.advice) : ''} onChange={e => setMg(e.target.value)} /></label>
         </div>
         <dl className="liq-nums">
           <div className="hot"><dt>Perdi allo stop</dt><dd className="down">−{fmtUsd(q.loss)} USDT<small>{fmtUsd(q.lossPct)}% del saldo, costi compresi</small></dd></div>
@@ -80,7 +82,7 @@ function Order({ name, side, setSide, sig, plan, live, err, busy, onOpen, onQuot
         {!q.blocks.length && q.over && <div className="warn">Rischi più dello {fmtUsd(plan.riskPct, 1)}% del saldo.</div>}
         {plan.busy && <div className="warn">{plan.busy}.</div>}
         {q.spread > 0.05 && <div className="warn">Pochi ordini su questo titolo: entrare e uscire costa circa {fmtUsd(q.spread, 2)}% in più, già contato.</div>}
-        <button className={`btn pv-go liq-${L}`} disabled={busy || q.blocks.length > 0 || !!plan.busy} onClick={() => onOpen({ side, leverage: q.lev, margin: num(mg) || q.advice, sigId: sig?.id || null, seen: q.stop })}>{busy ? 'Apro…' : `Apri ${L} in Prova a ${fmtPrice(q.entry)}`}</button>
+        <button className={`btn pv-go liq-${L}`} disabled={busy || q.blocks.length > 0 || !!plan.busy} onClick={go}>{busy ? 'Apro…' : `Apri ${L} in Prova a ${fmtPrice(q.entry)}`}</button>
         <p className="note">Entra subito, al prezzo vero di chi vende o compra su Bitunix. Nessun target: lo stop va al pareggio, poi segue.</p>
       </>}
     </>
@@ -156,7 +158,7 @@ export default function LiqProva({ view, symbol, onTitle, onPositions }) {
   const [plan, setPlan] = useState(null), [perr, setPerr] = useState(null), [quote, setQuote] = useState(null), [pend, setPend] = useState(null)
   const [run, setRun] = useState(null), [hist, setHist] = useState(null), [now, setNow] = useState([]) // now = trade della prova in corso, per il grafico
   const d = d0?.symbol === symbol ? d0 : null, name = shortOf(symbol), row = view.list.find(x => x.symbol === symbol), live = useLive()
-  const stage = useRef(null), sending = useRef(false), seq = useRef(0), list = v?.list || [], pos = list.find(t => t.perp === symbol) || null
+  const sending = useRef(false), seq = useRef(0), list = v?.list || [], pos = list.find(t => t.perp === symbol) || null
   const px = (live.symbol === symbol ? live.price : null) ?? d?.price ?? row?.price ?? null
   const load1 = useCallback(() => { const n = ++seq.current; return get('/api/liq/prova').then(x => { if (n === seq.current && !sending.current) { setV(x); setErr(null) } }).catch(e => setErr(e.message)) }, [])
   const loadChart = useCallback(() => get(`/api/liq/chart?symbol=${symbol}`).then(setD).catch(e => setErr(e.message)), [symbol])
@@ -215,36 +217,36 @@ export default function LiqProva({ view, symbol, onTitle, onPositions }) {
     sending.current = true; setBusy(true); setErr(null); setMsg(null)
     try { const r = await post(path, body); if (r.closed) done(r.closed); return await ok?.(r) } catch (e) { (ordering ? setPerr : setErr)(e.message) } finally { sending.current = false; setBusy(false); load1() }
   }
-  const order = (side, sig = null) => { setPerr(null); setMsg(null); setPanel({ k: 'order', side, sig }); setTimeout(() => stage.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 260) }
+  const order = (side, sig = null) => { setPerr(null); setMsg(null); setPanel({ k: 'order', side, sig, n: Date.now() }) }
   const openIt = body => run1('/api/liq/prova/open', { symbol, ...body }, r => { if (r.changed) { setPlan(p => ({ ...p, stops: { ...p.stops, [body.side]: { ...p.stops[body.side], stop: r.stop } } })); setPerr('Lo stop è cambiato: guarda i numeri nuovi e riprova.') } else { setPanel(null); put(r.pos) } })
   const closeIt = t => run1('/api/liq/prova/close', { id: t.id })
   const mine = pos && pend !== null ? { ...pos, stop: pend } : null, bad = mine && (pos.side * (px - pend) <= 0 ? `Deve stare ${pos.side > 0 ? 'sotto' : 'sopra'} il prezzo` : pos.side * (pend - pos.liq) <= 0 ? 'Oltre la liquidazione' : null)
   const at = pos ? netAt(pos, pend ?? pos.stop) : 0, before = pos ? netAt(pos, pos.stop) : 0
-  const tags = useMemo(() => {
-    const s = pos ? { entry: pos.entry, be: pos.be, stop: pend ?? pos.stop, liq: pos.liq } : quote
-    if (!s) return []
-    const near = s.liq && (Math.abs(px - s.liq) / px < 0.015 || Math.abs(px - s.liq) < 3 * Math.abs(s.entry - s.stop)) // liquidazione solo se è vicina
-    return [{ id: 'entry', name: 'Entrata', price: s.entry, color: C.ivory, dash: true }, { id: 'be', name: 'Pareggio', price: s.be, color: C.gold, dash: true }, ...(near ? [{ id: 'liq', name: 'Liquidazione', price: s.liq, color: C.warn }] : []),
-      { id: 'stop', name: pend !== null ? `${at < 0 ? 'Perdi' : 'Guadagni'} ${fmtUsd(Math.abs(at))}` : pos ? `Stop ${pos.manual ? 'manuale' : 'automatico'}` : 'Stop', price: s.stop, color: C.short, width: 2, drag: !!pos }]
-  }, [pos?.id, pos?.stop, pos?.manual, quote, pend, at.toFixed(2), Math.round(Math.log(px || 1) * 5000)])
   const onDrag = useCallback((id, p) => setPend(p), [])
   const levels = useMemo(() => { if (!d) return []; const z = d.zones.filter(x => !x.range); return [z.filter(x => x.side > 0 && x.hi > d.price).sort((a, b) => a.hi - b.hi)[0], z.filter(x => x.side < 0 && x.lo < d.price).sort((a, b) => b.lo - a.lo)[0]] }, [d])
   const act = useMemo(() => (d ? [...d.signals, ...d.warm].filter(x => !x.outcome).sort((a, b) => b.t - a.t) : []), [d])
+  const all0 = useMemo(() => (d ? [...d.signals, ...d.warm] : []), [d])
   const sig = panel?.k === 'segnale' ? panel.sig : null, u = pos ? gainOf(pos, quotes) : null, mineTrades = useMemo(() => now.filter(t => t.perp === symbol), [now, symbol])
+  // linee: ordine in preparazione, segnale guardato (con lo stop della posizione, che resta trascinabile) o posizione. In Prova il target è sempre un riferimento
+  const stopName = pend !== null ? `${at < 0 ? 'Perdi' : 'Guadagni'} ${fmtUsd(Math.abs(at))}` : sig ? 'Stop' : pos ? `Stop ${pos.manual ? 'manuale' : 'automatico'}` : 'Stop'
+  const target = pos?.sig ? pos.sig.target ?? all0.find(g => g.id === pos.sig.id)?.targets?.[0]?.p : null
+  const tags = useMemo(() => lineTags({ sig, order: ordering ? quote : null, px, stopName, drag: !!pos, pos: pos && { side: pos.side, entry: pos.entry, stop: pend ?? pos.stop, be: pos.be, rise: pos.rise, liq: pos.liq, target, ref: true } }),
+    [sig, ordering, quote, pos?.id, pos?.stop, pos?.rise, pend, stopName, target, Math.round(Math.log(px || 1) * 5000)])
+  const fitKey = sig || ordering ? `p${panel.n}${ordering ? 'o' : ''}` : pos ? `t${pos.id}` : ''
   const goTitle = s => { setPanel(null); onTitle(s) }, all = <Positions list={list} q={quotes} hits={hits} symbol={symbol} busy={busy} onTitle={goTitle} onClose={closeIt} />
-  const prova = { tags, trades: mineTrades, on: panel?.t?.id, onTrade: t => setPanel({ k: 'trade', t }), onDrag }
+  const prova = { trades: mineTrades, on: panel?.t?.id, onTrade: t => setPanel({ k: 'trade', t }) }
   return (
     <div className="prova">
       <Head x={row || { symbol, name: d?.name, vol: d?.vol, shut: d?.shut }} price={d?.price ?? row?.price} />
       {v && <Money v={v} total={total} />}
       {err && <div className="warn bad" role="alert">{err}</div>}
       {msg && <p className="pv-msg" role="status">{msg}</p>}
-      <div ref={stage} className="liq-stage"><Suspense fallback={<div className="chart"><div className="chart-tools" /><div className="chart-area" /></div>}><LiqChart key={symbol} data={d} sel={pos ? null : sig || panel?.sig} onSignal={g => setPanel({ k: 'segnale', sig: g })} levels={levels} prova={prova} lifted={!!panel && panel.k !== 'reset'} /></Suspense></div>
+      <div className="liq-stage"><Suspense fallback={<div className="chart"><div className="chart-tools" /><div className="chart-area" /></div>}><LiqChart key={symbol} data={d} sel={sig || panel?.sig} tags={tags} fitKey={fitKey} onDrag={onDrag} onSignal={g => setPanel({ k: 'segnale', sig: g, n: Date.now() })} levels={levels} prova={prova} lifted={!!panel && panel.k !== 'reset'} /></Suspense></div>
       {!v && !err && <div className="card empty">Carico il conto…</div>}
       {list.length > 1 && <><h2 className="section-title">Posizioni aperte</h2>{all}</>}
       {pos && <Position key={pos.id} v={v} t={pos} busy={busy} onMove={setPend} onAuto={() => run1('/api/liq/prova/auto', { id: pos.id }, r => r.pos && put(r.pos))} />}
       <h2 className="section-title">Segnali attivi</h2>
-      {act.length ? <div className="liq-list">{act.map(x => <button className="liq-sigrow" key={x.id || `${x.t}${x.kind}${x.side}`} onClick={() => setPanel({ k: 'segnale', sig: x })}><i className={x.side > 0 ? 'long' : 'short'} aria-hidden="true" /><span><b>{KINDS[x.kind].label}</b><small>{sideName(x.side)}, voto {x.grade} · {when(x.at || x.t)}</small></span><em className="live">attivo</em></button>)}</div> : <p className="note">Nessun segnale attivo. Puoi entrare lo stesso con Long e Short.</p>}
+      {act.length ? <div className="liq-list">{act.map(x => <button className="liq-sigrow" key={x.id || `${x.t}${x.kind}${x.side}`} onClick={() => setPanel({ k: 'segnale', sig: x, n: Date.now() })}><i className={x.side > 0 ? 'long' : 'short'} aria-hidden="true" /><span><b>{KINDS[x.kind].label}</b><small>{sideName(x.side)}, voto {x.grade} · {when(x.at || x.t)}</small></span><em className="live">attivo</em></button>)}</div> : <p className="note">Nessun segnale attivo. Puoi entrare lo stesso con Long e Short.</p>}
       {v && <History v={v} data={hist} run={run} setRun={r => { setHist(null); setRun(r) }} onTrade={t => setPanel({ k: 'trade', t })} onReset={() => setPanel({ k: 'reset' })} />}
       <div className="card"><PushPanel /></div>
 
@@ -261,11 +263,12 @@ export default function LiqProva({ view, symbol, onTitle, onPositions }) {
 
       {ordering && <Sheet see title="Apri in Prova" sub={panel.sig ? `${name}, da segnale: ${KINDS[panel.sig.kind].label}, voto ${panel.sig.grade}` : `${name}, idea mia`} onClose={() => (busy ? false : setPanel(null))}><Order name={name} live={quotes[symbol]} side={panel.side} setSide={s => setPanel(p => ({ ...p, side: s }))} sig={panel.sig} plan={plan} err={perr} busy={busy} onOpen={openIt} onQuote={setQuote} /></Sheet>}
       {panel?.k === 'segnale' && <Sheet see title={<>{KINDS[sig.kind].label} <span className={`pill ${sig.side > 0 ? 'long' : 'short'}`}>{sideName(sig.side)}</span></>} sub={`Voto ${sig.grade}, ${sig.outcome ? 'finito' : 'attivo'}, ${when(sig.at || sig.t)}`} onClose={() => setPanel(null)}>
+        <SignalMini g={sig}>{!pos && <button className="btn pv-btn" onClick={() => order(sig.side, sig.id ? sig : null)}>Apri in Prova</button>}</SignalMini>
         <SignalInfo g={sig} minRR={view.settings.minRR} onGuide={null} />
         {pos ? <p className="note">Hai già una posizione su {name} nella Prova: una per titolo.</p> : <button className="btn pv-btn" onClick={() => order(sig.side, sig.id ? sig : null)}>Apri in Prova</button>}
       </Sheet>}
-      {panel?.k === 'trade' && <Sheet see title={`${sideName(panel.t.side)} ${fmtSigned(panel.t.pnl)} USDT`} sub={`${shortOf(panel.t.perp)}, trade della Prova`} onClose={() => setPanel(null)}><TradeInfo t={hist?.trades.find(x => x.id === panel.t.id) || panel.t} /></Sheet>}
-      {panel?.k === 'open' && <Sheet title="Posizioni aperte" sub={`Prova, ${list.length} di ${v.max} · saldo libero ${fmtUsd(v.free)}`} onClose={() => setPanel(null)}>{list.length ? all : <p className="note">Nessuna posizione aperta.</p>}</Sheet>}
+      {panel?.k === 'trade' && <Sheet see title={`${sideName(panel.t.side)} ${fmtSigned(panel.t.pnl)} USDT`} sub={`${shortOf(panel.t.perp)}, trade della Prova`} onClose={() => setPanel(null)}><Mini>{open => <><span><b className={tone(panel.t.pnl)}>{R1(panel.t.R)}</b><small>{HOW_NAME[panel.t.how].toLowerCase()}</small></span><button className="btn pv-btn" onClick={open}>Dettagli</button></>}</Mini><TradeInfo t={hist?.trades.find(x => x.id === panel.t.id) || panel.t} /></Sheet>}
+      {panel?.k === 'open' && <Sheet see title="Posizioni aperte" sub={`Prova, ${list.length} di ${v.max} · saldo libero ${fmtUsd(v.free)}`} onClose={() => setPanel(null)}><Mini>{open => <><span><b className={cap(total)}>{total === null ? '—' : fmtSigned(total)} USDT</b><small>finti, {list.length} aperte</small></span><button className="btn pv-btn" onClick={open}>Vedi tutte</button></>}</Mini>{list.length ? all : <p className="note">Nessuna posizione aperta.</p>}</Sheet>}
       {panel?.k === 'reset' && <Sheet title="Ricomincia da 2000" onClose={() => (busy ? false : setPanel(null))}>
         <p className="body">Il saldo torna a 2000 USDT e lo storico riparte da zero. La prova di adesso resta archiviata e la ritrovi in «Quale prova».</p>
         {list.length > 0 && <div className="warn">Chiudi prima le posizioni aperte.</div>}{err && <div className="warn bad">{err}</div>}

@@ -2,7 +2,7 @@
 // (server/liquidity-orders.js), che ricalcola tutto al momento della conferma.
 import LiqMoves from './LiqMoves.jsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import Sheet from './Sheet.jsx'
+import Sheet, { Mini } from './Sheet.jsx'
 import { useBackClose } from '../lib/backClose.js'
 import { GuideCard } from './LiqGuide.jsx'
 import { post, fmtPrice, fmtUsd, fmtSigned } from '../lib/api.js'
@@ -33,7 +33,7 @@ function TradePanel({ symbol, tf, sig, settings, allowed, picked, setPick, phase
   useEffect(() => {
     if (!side) { setP(null); onPlan(null); return }
     let on = true
-    const go = () => { if (editing.current) return; const n = ++seq.current; post('/api/liq/preview', body).then(x => { if (on && n === seq.current && !editing.current) { setP({ ...x, key }); setErr(null); onPlan({ entry: x.price, stop: x.stop, target: x.target }) } }).catch(e => on && setErr(e.message)) }
+    const go = () => { if (editing.current) return; const n = ++seq.current; post('/api/liq/preview', body).then(x => { if (on && n === seq.current && !editing.current) { setP({ ...x, key }); setErr(null); onPlan({ entry: x.price, stop: x.stop, be: x.be, liq: x.liq, target: !x.rule || body.target ? x.target : null }) } }).catch(e => on && setErr(e.message)) }
     const a = setTimeout(go, 350), b = setInterval(go, 10000)
     return () => { on = false; clearTimeout(a); clearInterval(b) }
   }, [key])
@@ -48,7 +48,7 @@ function TradePanel({ symbol, tf, sig, settings, allowed, picked, setPick, phase
       else { setPhase('ordine'); setSide(null); setMsg(`${sideName(r.trade.side)} aperto a ${fmtPrice(r.trade.entry)}. ${r.trade.rule ? `Stop ${fmtPrice(r.trade.stop)} attivo su Bitunix. Da qui l'app lo sposta da sola: prima al pareggio (${fmtPrice(r.trade.be)}), poi segue il prezzo.` : `Stop ${fmtPrice(r.trade.stop)} e target ${fmtPrice(r.trade.target)} attivi su Bitunix.`}`); onDone() }
     } catch (e) { setErr(e.message); setPhase('ordine'); onDone() } finally { sending.current = false; setBusy(false); setBusyUp(false) }
   }
-  if (msg) return <><p className="liq-done" role="status">{msg}</p><button className="btn" onClick={onClose}>Chiudi</button></>
+  if (msg) return <><Mini><span><b className="up">Posizione aperta</b><small>{name(symbol)}</small></span><button className="btn" onClick={onClose}>Chiudi</button></Mini><p className="liq-done" role="status">{msg}</p><button className="btn" onClick={onClose}>Chiudi</button></>
   const L = side > 0 ? 'long' : 'short', no = p?.blocks || [], old = p?.key !== key // numeri di scelte precedenti: non si conferma finché non sono ricalcolati
   const nums = p && <dl className="liq-nums">
     <div className="hot"><dt>Perdi allo stop</dt><dd className="down">−{fmtUsd(p.loss)} USDT<small>{pct(p.lossPct)} del capitale</small></dd></div>
@@ -58,9 +58,13 @@ function TradePanel({ symbol, tf, sig, settings, allowed, picked, setPick, phase
     <div><dt>Liquidazione</dt><dd>{fmtPrice(p.liq)}<small>margine isolato</small></dd></div>
     <div><dt>Saldo libero</dt><dd>{fmtUsd(p.free)}<small>commissioni {fmtUsd(p.fees)}</small></dd></div>
   </dl>
+  // pannello ridotto: lato, perdita allo stop e pulsante. Blocchi, avvisi e conferma si leggono sempre a pannello aperto
+  const small = <Mini>{open => <><span><b className={side ? (side > 0 ? 'up' : 'down') : ''}>{side ? `${sideName(side)} ${name(symbol)}` : 'Scegli il lato'}</b><small>{side && p ? <>Ordine vero. Perdi <b className="down">{fmtUsd(p.loss)} USDT</b></> : 'Ordine vero'}</small></span>
+    {phase !== 'ordine' ? <button className="btn" onClick={open}>Rileggi e conferma</button> : !side || !p || err || no.length ? <button className="btn" onClick={open}>{!side ? 'Scegli' : 'Leggi'}</button> : <button className={`btn liq-${L}`} disabled={busy || old} onClick={() => setPhase('conferma')}>{old ? 'Ricalcolo…' : `Rivedi ${L}`}</button>}</>}</Mini>
   const how = p?.rule && <p className="note">Uscita «Pareggio e segui»: lo stop va al pareggio netto (circa {fmtPrice(p.be)}) quando il prezzo lo supera dello {fmtUsd(p.rule.beMargin)}%, poi segue. Il target non chiude: da lì lo stop si stringe.</p>
   if (phase === 'conferma' && p) return (
     <>
+      {small}
       <p className="liq-real">Ordine vero su Bitunix, a mercato</p>
       <div className="liq-recap"><b className={side > 0 ? 'up' : 'down'}>{sideName(side)} {name(symbol)}</b><span>{p.leverage}x · prezzo {fmtPrice(p.price)}</span></div>
       <div className="liq-prices"><span>Stop<b className="down">{fmtPrice(p.stop)}</b></span><span>Target<b className="up">{fmtPrice(p.target)}</b></span></div>
@@ -71,6 +75,7 @@ function TradePanel({ symbol, tf, sig, settings, allowed, picked, setPick, phase
   )
   if (phase === 'avvisi' && p) return (
     <div role="alertdialog" aria-label="Seconda conferma">
+      {small}
       <p className="liq-real">Prima di procedere con un ordine vero</p>
       {p.warnings.map(w => <div className="warn" key={w.code}>{w.text}</div>)}
       <p className="body">Numeri aggiornati: prezzo {fmtPrice(p.price)}, stop {fmtPrice(p.stop)}, target {fmtPrice(p.target)}, perdita allo stop <b className="down">{fmtUsd(p.loss)} USDT</b>, R:R netto {p.rr === null ? '—' : fmtUsd(p.rr)}. Decidi tu.</p>
@@ -79,6 +84,7 @@ function TradePanel({ symbol, tf, sig, settings, allowed, picked, setPick, phase
   )
   return (
     <>
+      {small}
       <p className="liq-real">Ordine vero su Bitunix{p && side ? ` · ${name(symbol)} ${fmtPrice(p.price)}` : ''}</p>
       {!allowed && <div className="warn">Ordini veri spenti sul server: puoi fare i calcoli, non aprire.</div>}
       {sig?.outcome && <div className="note">Il segnale è finito ({ENDED[sig.outcome].toLowerCase()}): scegli tu il lato, stop e target si calcolano sul prezzo attuale.</div>}
@@ -92,7 +98,7 @@ function TradePanel({ symbol, tf, sig, settings, allowed, picked, setPick, phase
       {side && p && <>
         <div className="liq-fields">
           <label className="field"><span className="lab">Leva{p.maxLev ? ` (max ${p.maxLev}x)` : ''}</span><input inputMode="numeric" value={lev} onChange={e => { setLev(e.target.value); if (num(e.target.value)) save('liqLev', num(e.target.value)) }} /></label>
-          <label className="field"><span className="lab">Margine USDT</span><input inputMode="decimal" value={mg} placeholder={p.adviceMargin ? `consigliato ${p.adviceMargin}` : ''} onChange={e => setMg(e.target.value)} /></label>
+          <label className="field"><span className="lab">Margine USDT</span><input inputMode="decimal" value={mg} placeholder={p.adviceMargin ? String(p.adviceMargin) : ''} onChange={e => setMg(e.target.value)} /></label>
           {[['stop', 'Stop', stop, setStop, p.stopWhy], ['target', 'Target', target, setTarget, p.targetWhy]].map(([k, t, v, set, why]) => (
             <div className="field" key={k}>
               <label className="lab" htmlFor={`liq-${k}`}>{t}</label>
@@ -109,6 +115,12 @@ function TradePanel({ symbol, tf, sig, settings, allowed, picked, setPick, phase
       </>}
     </>
   )
+}
+
+// Segnale a pannello ridotto: esito se è finito, altrimenti suggerimento e R:R
+export function SignalMini({ g, children }) {
+  const r = g.x?.n ?? g.R
+  return <Mini><span>{g.outcome ? <><b className={r > 0 ? 'up' : 'down'}>{fmtSigned(r, 1)}R</b><small>segnale finito</small></> : <><b className={g.side > 0 ? 'up' : 'down'}>{ADVICE[g.advice]}</b><small>voto {g.grade}, R:R netto {fmtUsd(g.rr, 1)}</small></>}</span>{children}</Mini>
 }
 
 // Un segnale spiegato: esito se è finito, cosa è successo, suggerimento, prezzi e voto con i motivi
@@ -143,6 +155,7 @@ export function LiqPanel({ symbol, tf, sig, start = 'segnale', settings, allowed
       peek={pick ? <><span>Tocca il grafico dove vuoi {pick === 'stop' ? 'lo stop' : 'il target'}</span><button className="chip" onClick={cancelPick}>annulla</button></> : null}>
       <Layer on={phase !== start && !(start === 'ordine' && deep)} back={back} /><Layer on={deep} back={back} /><Layer on={!!pick} back={cancelPick} />
       {phase === 'segnale' && <>
+        <SignalMini g={g}>{!blocked && <button className="btn" onClick={() => setPhase('ordine')}>Apri una posizione</button>}</SignalMini>
         <SignalInfo g={g} minRR={settings.minRR} onGuide={() => setPhase('guida')} />
         {blocked ? <p className="note">{blocked}. Su {name(symbol)} hai solo gli avvisi: per entrare usa l'app di Bitunix.</p> : <button className="btn" onClick={() => setPhase('ordine')}>Apri una posizione</button>}
       </>}
