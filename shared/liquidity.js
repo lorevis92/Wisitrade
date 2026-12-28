@@ -25,15 +25,21 @@ export const NARROW_X = 4 // range "stretto" se alto meno di 4 volte i costi di 
 // Uscita «Pareggio e segui»: valori in % del prezzo (trailAtr = volte l'ATR). Quelli con la s iniziale sono l'uscita stretta, solo per confronto nello storico.
 export const EXIT_DEFAULTS = { beMargin: 0.1, trailAtr: 1.5, trailMin: 0.2, trailMax: 0.35, trailTight: 0.15, stopStep: 0.02 }
 export const TIGHT_DEFAULTS = { sMargin: 0.03, sAtr: 1, sMin: 0.1, sMax: 0.25 }
-export const LIQ_DEFAULTS = { capital: 2000, riskPct: 0.4, dayLossPct: 2, pauseMin: 20, minRR: 1.5, dayBlock: false, leverage: 7, exitOn: true, ...EXIT_DEFAULTS, ...TIGHT_DEFAULTS }
+// Automatico: autoPerps null = tutti i titoli seguiti; autoAway = quanto può essersi spostato il prezzo, in % della distanza dello stop
+export const AUTO_DEFAULTS = { autoPerps: null, autoKinds: ['sweep', 'falso', 'breakout', 'retest', 'bilaterale'], autoGrade: 'B', autoGood: true, autoLev: 7, autoMax: 2, autoLate: 2, autoAway: 25 }
+export const LIQ_DEFAULTS = { capital: 2000, riskPct: 0.4, dayLossPct: 2, pauseMin: 20, minRR: 1.5, dayBlock: false, leverage: 7, exitOn: true, ...EXIT_DEFAULTS, ...TIGHT_DEFAULTS, ...AUTO_DEFAULTS }
 const LIMITS = {
   capital: [10, 1e7], riskPct: [0.05, 10], dayLossPct: [0.1, 50], pauseMin: [0, 600], minRR: [0.1, 10], leverage: [1, 200],
-  beMargin: [0, 5], trailAtr: [0.1, 20], trailMin: [0.02, 10], trailMax: [0.02, 10], trailTight: [0.02, 10], stopStep: [0.01, 1], sMargin: [0, 5], sAtr: [0.1, 20], sMin: [0.02, 10], sMax: [0.02, 10],
+  beMargin: [0, 5], trailAtr: [0.1, 20], trailMin: [0.02, 10], trailMax: [0.02, 10], trailTight: [0.02, 10], stopStep: [0.01, 1], sMargin: [0, 5], sAtr: [0.1, 20], sMin: [0.02, 10], sMax: [0.02, 10], autoLev: [1, 200], autoMax: [1, 20], autoLate: [0.5, 10], autoAway: [1, 100],
 }
 export function cleanLiqSettings(x = {}) {
   const out = { ...LIQ_DEFAULTS, dayBlock: x?.dayBlock === true, exitOn: x?.exitOn !== false }
   for (const [k, [lo, hi]] of Object.entries(LIMITS)) { const v = +x?.[k]; if (x?.[k] !== null && x?.[k] !== '' && Number.isFinite(v) && v >= lo && v <= hi) out[k] = v }
-  out.leverage = Math.round(out.leverage)
+  for (const k of ['leverage', 'autoLev', 'autoMax']) out[k] = Math.round(out[k])
+  if (Array.isArray(x?.autoPerps)) out.autoPerps = [...new Set(x.autoPerps.filter(p => /^[A-Z0-9]{2,24}$/.test(p)))].slice(0, 100)
+  if (Array.isArray(x?.autoKinds)) out.autoKinds = AUTO_DEFAULTS.autoKinds.filter(k => x.autoKinds.includes(k))
+  if (['A', 'B', 'C'].includes(x?.autoGrade)) out.autoGrade = x.autoGrade
+  out.autoGood = x?.autoGood !== false
   if (out.trailMin > out.trailMax) out.trailMax = out.trailMin
   if (out.sMin > out.sMax) out.sMax = out.sMin
   return out
@@ -570,4 +576,8 @@ export function cleanWatch(x = {}, old = {}) {
     onlyGood: w.onlyGood === true, range: w.range !== false, sweep: w.sweep === true, cancel: w.cancel === true, manual, since: old.since || Date.now(),
   }
 }
+// Segnale valido per l'automatico: filtri delle Regole e un lato suggerito. «Aspetta il retest» non entra mai; «meglio stare fuori» solo
+// se hai allargato tu i filtri (voto C o anche i non convenienti): allora vale il lato del segnale
+export const autoWants = (s, g) => (!s.autoPerps || s.autoPerps.includes(g.symbol)) && s.autoKinds.includes(g.kind) && gradeAtLeast(g.grade, s.autoGrade) && (!s.autoGood || g.good)
+  && (g.advice === (g.side > 0 ? 'long' : 'short') || (g.advice === 'fuori' && (!s.autoGood || s.autoGrade === 'C')))
 export const wantsSignal = (w, sg) => !!w?.alerts && w.kinds.includes(sg.kind) && gradeAtLeast(sg.grade, w.minGrade) && (!w.onlyGood || sg.good)

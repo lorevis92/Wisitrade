@@ -101,7 +101,7 @@ export default function LiqGuide({ open }) {
     <div className="liq-guide">
       <nav className="chips" aria-label="Schede della guida">
         {CARDS.map(c => <a key={c.k} href={`#g-${c.k}`} className={`chip ${open === c.k ? 'active' : ''}`}>{c.t}</a>)}
-        <a href="#g-uscita" className="chip">Uscita</a><a href="#g-check" className="chip">Checklist</a><a href="#g-gloss" className="chip">Glossario</a>
+        <a href="#g-uscita" className="chip">Uscita</a><a href="#g-auto" className="chip">Automatico</a><a href="#g-check" className="chip">Checklist</a><a href="#g-gloss" className="chip">Glossario</a>
       </nav>
       <div className="card"><p className="body" style={{ margin: 0 }}>Gli stop di tutti stanno oltre i livelli evidenti. Prima di prendere una direzione, il prezzo spesso va lì. Il metodo è uno solo: <b>aspetti che la mossa sia fatta, poi leggi la chiusura</b>. Rientra: era falsa. Resta fuori: è vera.</p></div>
       <div className="liq-cards">{CARDS.map(c => <section key={c.k} id={`g-${c.k}`} className="card liq-anchor"><h2>{c.t}</h2><CardBody c={c} /></section>)}</div>
@@ -115,6 +115,17 @@ export default function LiqGuide({ open }) {
           <li><b>Prendi in mano.</b> L'app smette di spostare lo stop, che resta su Bitunix. Succede da solo, con un avviso, se cambi la posizione direttamente su Bitunix. Se però togli lo stop, l'app lo rimette.</li>
         </ul>
         <p className="note">Il controllo gira ogni secondo, anche ad app chiusa. Se si ferma, protegge l'ultimo stop su Bitunix e ti avviso. In un movimento molto veloce lo stop può essere eseguito un po' oltre il suo prezzo. I valori si cambiano in Regole.</p>
+      </section>
+      <section id="g-auto" className="card liq-anchor">
+        <h2>Automatico</h2><p className="body">Tre posizioni, spento di base.</p>
+        <ul className="list">
+          <li><b>Spento.</b> Decidi tu ogni entrata.</li>
+          <li><b>Solo registra.</b> Nessun ordine. Segna cosa avrebbe aperto e come sarebbe finita: serve a capire se conviene.</li>
+          <li><b>Vero.</b> Apre da solo i segnali che passano le tue Regole, anche ad app chiusa, con lo stop del segnale e l'uscita «Pareggio e segui». Prima di accenderlo vedi capitale, rischio e risultati registrati.</li>
+          <li><b>Non entra</b> se il segnale ha più di 2 minuti, è finito, o il prezzo si è allontanato; se c'è già una posizione sul titolo o ne hai già due aperte. Il motivo resta nello Storico.</li>
+          <li><b>I limiti lo fermano.</b> Perdita del giorno: niente entrate fino a domani. Due perdite di fila oltre 0,25R: pausa. A mano restano avvisi.</li>
+        </ul>
+        <p className="note">Spegnerlo ferma solo le nuove entrate: le posizioni aperte restano gestite. «Chiudi tutto» le chiude a mercato, solo in questa sezione.</p>
       </section>
       <section id="g-check" className="card liq-anchor">
         <h2>Checklist prima di entrare</h2><p className="body">Se una risposta è «più o meno», non si entra.</p>

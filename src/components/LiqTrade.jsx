@@ -1,4 +1,4 @@
-// Apertura e gestione delle posizioni della sezione Liquidità. Decide sempre Lorenzo; i controlli veri sono sul server
+// Apertura e gestione delle posizioni della sezione Liquidità. I controlli veri sono sul server
 // (server/liquidity-orders.js), che ricalcola tutto al momento della conferma.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Sheet from './Sheet.jsx'
@@ -161,7 +161,7 @@ function OpenTrade({ t, fresh, onDone, onOpen }) {
   return (
     <div className="pos">
       <div className="row">
-        <button className="preset-main" onClick={() => onOpen(t.perp)}><span className={`pill ${t.side > 0 ? 'long' : 'short'}`}>{t.side > 0 ? 'Long' : 'Short'} {t.leverage}x</span> <b>{name(t.perp)}</b></button>
+        <button className="preset-main" onClick={() => onOpen(t.perp)}><span className={`pill ${t.side > 0 ? 'long' : 'short'}`}>{t.side > 0 ? 'Long' : 'Short'} {t.leverage}x</span> <b>{name(t.perp)}</b>{t.auto && <small className="sec"> automatico</small>}</button>
         <span className={`mono ${t.upnl >= 0 ? 'up' : 'down'}`}>{t.upnl === null ? '—' : `${fmtSigned(t.upnl)} USDT`}{t.upnl !== null && t.risk > 0 && <small className="sec"> {fmtSigned(t.upnl / t.risk, 1)}R</small>}</span>
       </div>
       {t.status !== 'open' ? <div className="warn bad">Ordine inviato, posizione non ancora riconosciuta: controlla su Bitunix.</div> : <>

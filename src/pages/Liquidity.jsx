@@ -1,10 +1,11 @@
 // Sezione Liquidità (solo Bitunix): l'app sorveglia range e livelli, avvisa a mossa fatta e suggerisce; decide Lorenzo.
 // Regole in docs/liquidita.md. Separata da Apertura USA. Indirizzi: ?tab=sorveglia|storico|guida|regole, ?s=TITOLO (&sig=, &t=).
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { get, post, fmtPrice, fmtUsd, fmtSigned, ago } from '../lib/api.js'
 import { load, save } from '../lib/store.js'
 import PushPanel from '../components/PushPanel.jsx'
+import AutoCard, { AutoHistory } from '../components/LiqAuto.jsx'
 import Icon from '../components/Icon.jsx'
 import Table from '../components/Table.jsx'
 import { KINDS, KIND_LIST, GRADES, ADVICE, rangeInfo } from '@shared/liquidity.js'
@@ -166,7 +167,7 @@ function AlertRules({ w, onSave, busy }) {
       <div className="chips">{KIND_LIST.map(k => <button key={k} className={`chip ${w.kinds.includes(k) ? 'active' : ''}`} aria-pressed={w.kinds.includes(k)} disabled={busy || !w.alerts} onClick={() => onSave({ kinds: w.kinds.includes(k) ? w.kinds.filter(x => x !== k) : [...w.kinds, k] })}>{KINDS[k].label}</button>)}</div>
       <div className="note" style={{ margin: '10px 0 6px' }}>Voto minimo</div>
       <div className="seg small">{GRADES.map(x => <button key={x} className={w.minGrade === x ? 'on' : ''} disabled={busy || !w.alerts} onClick={() => onSave({ minGrade: x })}>{x === 'A' ? 'solo A' : x === 'B' ? 'A e B' : 'tutti'}</button>)}</div>
-      {T('onlyGood', 'Solo quelli convenienti', 'Niente avvisi con R:R netto sotto il minimo scelto nelle Regole.')}
+      {T('onlyGood', 'Solo quelli convenienti', 'Niente avvisi se la strada fino al target è sotto il minimo scelto nelle Regole.')}
       {T('range', 'Range riconosciuto')}{T('sweep', 'Sweep in corso, aspetto la conferma')}{T('cancel', 'Setup annullato')}
     </details>
   )
@@ -194,9 +195,10 @@ function ExitCompare({ rows }) {
     {(amb > 0 || ambS > 0) && <p className="note">Casi dubbi, contati al peggio: {amb} con le prime due uscite, {ambS} con la stretta. In quella candela non si sa cosa è stato toccato prima.</p>}
   </>
 }
+const TradeList = ({ list }) => <div className="liq-list" style={{ marginTop: 8 }}>{list.map(t => <div className="row" key={t.id}><span><span className={t.side > 0 ? 'up' : 'down'}>{t.side > 0 ? '▲' : '▼'}</span> <b>{short(t.perp)}</b> {t.reason}<div className="note">{new Date(t.openedAt).toLocaleString('it-CH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {fmtPrice(t.entry)} → {fmtPrice(t.exit)}{t.sig ? ` · ${KINDS[t.sig.kind].label} ${t.sig.grade}` : ' · senza segnale'}{t.handled && t.auto ? ' · aperto dall\'automatico' : ''}{t.warnings?.includes('contro') ? ' · contro il suggerimento' : ''}{t.final ? '' : ' · provvisorio'}</div></span><span className={`mono ${t.pnl >= 0 ? 'up' : 'down'}`}>{fmtSigned(t.pnl)} USDT<div className="note">{fmtSigned(t.R, 1)}R</div></span></div>)}</div>
 function History({ view, go }) {
-  const [rows, setRows] = useState(null), [err, setErr] = useState(null), [kind, setKind] = useState(''), [n, setN] = useState(40)
-  useEffect(() => { get('/api/liq/signals').then(x => setRows(x.signals)).catch(e => setErr(e.message)) }, [])
+  const [rows, setRows] = useState(null), [auto, setAuto] = useState(null), [err, setErr] = useState(null), [kind, setKind] = useState(''), [n, setN] = useState(40)
+  useEffect(() => { get('/api/liq/signals').then(x => { setRows(x.signals); setAuto(x.auto) }).catch(e => setErr(e.message)) }, [])
   const mine = (view?.trades.closed || []).map(t => ({ ...t, kind: t.sig?.kind || null, grade: t.sig?.grade || null })), list = (rows || []).filter(x => !kind || x.kind === kind)
   if (err) return <div className="warn">{err}</div>
   if (!rows) return <div className="card empty">Carico lo storico…</div>
@@ -211,28 +213,42 @@ function History({ view, go }) {
         {list.length > n && <button className="btn ghost" onClick={() => setN(n + 60)}>Mostra altri</button>}
       </>}
       {rows.length > 0 && <ExitCompare rows={rows} />}
-      <h2 className="section-title">Trade aperti da te</h2>
-      {mine.length ? <>
-        <Stats rows={mine} R={x => x.R} head="I tuoi trade" />
-        <div className="liq-list" style={{ marginTop: 8 }}>{mine.map(t => <div className="row" key={t.id}><span><span className={t.side > 0 ? 'up' : 'down'}>{t.side > 0 ? '▲' : '▼'}</span> <b>{short(t.perp)}</b> {t.reason}<div className="note">{new Date(t.openedAt).toLocaleString('it-CH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {fmtPrice(t.entry)} → {fmtPrice(t.exit)}{t.sig ? ` · ${KINDS[t.sig.kind].label} ${t.sig.grade}` : ' · senza segnale'}{t.warnings?.includes('contro') ? ' · contro il suggerimento' : ''}{t.final ? '' : ' · provvisorio'}</div></span><span className={`mono ${t.pnl >= 0 ? 'up' : 'down'}`}>{fmtSigned(t.pnl)} USDT<div className="note">{fmtSigned(t.R, 1)}R</div></span></div>)}</div>
-      </> : <div className="card empty">Nessun trade chiuso in questa sezione.</div>}
+      {[['Trade automatici', mine.filter(t => t.auto && !t.handled), 'Nessun trade automatico chiuso.'], ['Trade aperti da te', mine.filter(t => !t.auto && !t.handled), 'Nessun trade tuo chiuso in questa sezione.'], ['Presi in mano', mine.filter(t => t.handled), 'Nessun trade preso in mano.']].map(([h, l, none]) => <Fragment key={h}>
+        <h2 className="section-title">{h}</h2>
+        {l.length ? <><Stats rows={l} R={x => x.R} head={h} /><TradeList list={l} /></> : <div className="card empty">{none}</div>}
+      </Fragment>)}
+      {auto && <AutoHistory a={auto} />}
     </>
   )
 }
 
 // ---------- Regole ----------
-const FIELDS = [['capital', 'Capitale della sezione', 'USDT', 'Su questa cifra si calcolano rischio e perdita del giorno.'], ['riskPct', 'Rischio per trade', '%', 'Perdita allo stop, costi compresi.'], ['dayLossPct', 'Perdita del giorno', '%', 'Raggiunta, serve una seconda conferma.'], ['pauseMin', 'Pausa dopo due stop di fila', 'min'], ['minRR', 'R:R netto minimo', '', 'Sotto, il segnale è «poco conveniente».'], ['leverage', 'Leva di partenza', 'x', 'La scegli comunque a ogni trade.']]
+const FIELDS = [['capital', 'Capitale della sezione', 'USDT', 'Su questa cifra si calcolano rischio e perdita del giorno.'], ['riskPct', 'Rischio per trade', '%', 'Perdita allo stop, costi compresi.'], ['dayLossPct', 'Perdita del giorno', '%', 'A mano serve una seconda conferma, in automatico non si entra più.'], ['pauseMin', 'Pausa dopo due perdite di fila', 'min', 'Contano solo le perdite oltre 0,25R: i pareggi no.'], ['minRR', 'Spazio minimo fino al target', 'x stop', 'Strada libera rispetto allo stop, tolti i costi (R:R netto). Sotto, il segnale è «poco conveniente».'], ['leverage', 'Leva di partenza', 'x', 'La scegli comunque a ogni trade.']]
 const EXIT_FIELDS = [['beMargin', 'Scatto oltre il pareggio', '%', 'Lo stop va al pareggio quando il prezzo lo supera di tanto.'], ['trailAtr', 'Distanza dello stop', 'ATR', '14 candele da 5 minuti.'], ['trailMin', 'Distanza minima', '%'], ['trailMax', 'Distanza massima', '%'], ['trailTight', 'Distanza dopo il target', '%'], ['stopStep', 'Spostamento minimo', '%', 'Lo stop si aggiorna solo se migliora almeno di tanto.']]
+const AUTO_FIELDS = [['autoLev', 'Leva', 'x'], ['autoMax', 'Posizioni massime insieme', '', 'Contano tutte quelle aperte in questa sezione, anche le tue.'], ['autoLate', 'Ritardo massimo del segnale', 'min'], ['autoAway', 'Prezzo spostato al massimo', '%', 'Rispetto alla distanza dello stop.']]
 const TIGHT_FIELDS = [['sMargin', 'Scatto oltre il pareggio', '%'], ['sAtr', 'Distanza dello stop', 'ATR'], ['sMin', 'Distanza minima', '%'], ['sMax', 'Distanza massima', '%']]
 function Rules({ view, reload }) {
   const [f, setF] = useState(() => ({ ...view.settings })), [msg, setMsg] = useState(null)
   const put = async (patch = {}) => { const s = { ...f, ...patch }; setF(s); setMsg(null); try { const r = await post('/api/liq/settings', { settings: s }); setF(r.settings); setMsg('Salvato.'); reload() } catch (e) { setMsg(e.message) } }
+  const watched = view.list.map(x => x.symbol)
   const row = ([k, t, u, n]) => <label className="toggle" key={k}><span>{t}{n && <div className="note">{n}</div>}</span><span className="input-suffix liq-short"><input inputMode="decimal" value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value.replace(',', '.') })} />{u && <span>{u}</span>}</span></label>
   return (
     <div className="card">
       {FIELDS.map(row)}
       <label className="toggle"><span>Blocca a perdita del giorno raggiunta<div className="note">Spento: avviso e seconda conferma. Acceso: fino a domani non si apre.</div></span><input type="checkbox" checked={f.dayBlock} onChange={() => put({ dayBlock: !f.dayBlock })} /></label>
       <label className="toggle"><span>Uscita «Pareggio e segui»<div className="note">Vale per le posizioni nuove, con i valori del momento in cui si aprono. Spenta: stop e target fissi su Bitunix.</div></span><input type="checkbox" checked={f.exitOn} onChange={() => put({ exitOn: !f.exitOn })} /></label>
+      <details className="fold"><summary>Automatico: quali segnali</summary>
+        <div className="note" style={{ margin: '0 0 6px' }}>Titoli ammessi, tra quelli che segui</div>
+        <div className="chips">{watched.map(p => { const on = !f.autoPerps || f.autoPerps.includes(p); return <button key={p} className={`chip ${on ? 'active' : ''}`} aria-pressed={on} onClick={() => { const l = (f.autoPerps || watched).filter(x => x !== p); const n = on ? l : [...l, p]; setF({ ...f, autoPerps: watched.every(x => n.includes(x)) ? null : n }) }}>{short(p)}</button> })}</div>
+        <div className="note" style={{ margin: '12px 0 6px' }}>Comportamenti</div>
+        <div className="chips">{KIND_LIST.map(k => { const on = f.autoKinds.includes(k); return <button key={k} className={`chip ${on ? 'active' : ''}`} aria-pressed={on} onClick={() => setF({ ...f, autoKinds: on ? f.autoKinds.filter(x => x !== k) : [...f.autoKinds, k] })}>{KINDS[k].label}</button> })}</div>
+        <div className="note" style={{ margin: '12px 0 6px' }}>Voto minimo</div>
+        <div className="seg small">{GRADES.map(x => <button key={x} className={f.autoGrade === x ? 'on' : ''} onClick={() => setF({ ...f, autoGrade: x })}>{x === 'A' ? 'solo A' : x === 'B' ? 'A e B' : 'tutti'}</button>)}</div>
+        <label className="toggle"><span>Solo quelli convenienti<div className="note">Strada fino al target almeno {f.minRR} volte lo stop, tolti i costi.</div></span><input type="checkbox" checked={f.autoGood} onChange={() => setF({ ...f, autoGood: !f.autoGood })} /></label>
+        {(!f.autoGood || f.autoGrade === 'C') && <div className="warn">Così entra anche quando l'app suggerisce di stare fuori, dal lato del segnale. «Aspetta il retest» resta escluso.</div>}
+        {AUTO_FIELDS.map(row)}
+        <p className="note">Vale dopo Salva. Il margine si calcola dal rischio per trade. L'uscita è sempre «Pareggio e segui».</p>
+      </details>
       {f.exitOn && <details className="fold"><summary>Valori dell'uscita</summary>{EXIT_FIELDS.map(row)}</details>}
       <details className="fold"><summary>Uscita stretta <small>solo confronto nello storico</small></summary>{TIGHT_FIELDS.map(row)}</details>
       <button className="btn" onClick={() => put()}>Salva</button>{msg && <div className="note" role="status" style={{ marginTop: 8 }}>{msg}</div>}
@@ -260,7 +276,8 @@ export default function Liquidity() {
       {tab === 'storico' && view && <History view={view} go={go} />}
       {tab === 'regole' && view && <><Rules view={view} reload={reload} /><div className="card"><PushPanel /></div></>}
       {tab === 'sorveglia' && view && (symbol ? <SymbolView key={symbol} symbol={symbol} view={view} params={params} go={go} reload={reload} /> : <>
-        {(day.over || day.pauseUntil) && <div className="warn bad">{day.over ? `Limite di perdita del giorno raggiunto: ${fmtSigned(day.pnl)} USDT su ${fmtUsd(-day.limit)}.` : `Due stop di fila: pausa fino alle ${new Date(day.pauseUntil).toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit' })}. Rileggi il contesto.`}</div>}
+        {(day.over || day.pauseUntil) && <div className="warn bad">{day.over ? `Limite di perdita del giorno raggiunto: ${fmtSigned(day.pnl)} USDT su ${fmtUsd(-day.limit)}.` : `Due perdite di fila: pausa fino alle ${new Date(day.pauseUntil).toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit' })}. Rileggi il contesto.`}</div>}
+        <AutoCard view={view} reload={reload} />
         <OpenTrades trades={view.trades.open} follow={view.follow} onDone={reload} onOpen={s => go({ s })} />
         {view.list.length ? <div className="liq-watch">{view.list.map(x => <WatchRow key={x.symbol} x={x} onOpen={s => go({ s })} />)}</div> : <div className="card empty">Non segui ancora nessun titolo. Cercane uno e premi Segui sul grafico.</div>}
         <div className="note liq-last">{view.last ? `Ultimo controllo ${ago(view.last.at)}` : 'Primo controllo entro un minuto'} · {view.list.length} titoli su {view.max} · oggi {fmtSigned(day.pnl)} USDT in questa sezione</div>

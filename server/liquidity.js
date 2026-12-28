@@ -9,6 +9,7 @@ import { db, q, getMeta, setMeta } from './db.js'
 import { notifyAll } from './push.js'
 import { asLiq, usaBusy } from './rate.js'
 import { F, followState, STALE } from './liquidity-follow.js'
+import { autoSignal, autoTick, getAuto } from './liquidity-auto.js'
 import { replaySignals, replayMap } from './liquidity-replay.js'
 import { getPairs } from './pairs.js'
 import { nyInfo } from './session.js'
@@ -180,6 +181,8 @@ async function cycle({ budgetMs = 45000 } = {}) {
         try {
           const r = await refresh(perp, w, { minRR: s.minRR })
           out.done++; out.signals += r.fresh.length
+          // automatico: prima degli avvisi, che non lo devono far aspettare
+          for (const x of r.fresh) try { const a = await asLiq('pos', () => autoSignal(x)); if (a) (out.auto ||= []).push(`${short(perp)} ${a.result}${a.why ? `: ${a.why}` : ''}`) } catch (e) { out.errors.push(`automatico ${perp}: ${e.message}`) }
           const ok = t => Date.now() - (t + TF_MS[w.tf]) < 6 * 60000 // niente avvisi vecchi dopo un'interruzione
           const pay = r.fresh.filter(x => wantsSignal(w, x) && ok(x.t)).map(x => signalPayload(x, { minRR: s.minRR, blocked: blocked[perp] }))
           if (w.alerts) for (const x of r.infos) if (ok(x.t) && ((x.type === 'range' && w.range) || (x.type === 'sweep' && w.sweep) || (x.type === 'annullato' && w.cancel))) pay.push(infoPayload(perp, x, w.tf))
@@ -190,6 +193,7 @@ async function cycle({ budgetMs = 45000 } = {}) {
     await Promise.all([worker(), worker(), worker()])
     out.left = queue.length
     try { out.settled = await settleByPrice(watch) } catch (e) { out.errors.push(`esiti: ${e.message}`) }
+    try { const a = await autoTick(); if (a.errors) out.errors.push(...a.errors) } catch (e) { out.errors.push(`automatico: ${e.message}`) }
     // storico a 1 minuto con le due uscite: ogni 10 minuti, solo se Apertura USA è ferma
     if (new Date().getUTCMinutes() % 10 === 3 && Date.now() - t0 < 25000 && !(await usaBusy())) try { out.replay = await replaySignals() } catch (e) { out.errors.push(`storico: ${e.message}`) }
     // titoli non più seguiti con segnali ancora aperti: si completa solo l'esito, ogni quarto d'ora
@@ -211,8 +215,8 @@ async function allStates() {
 
 // ---------- Pagina ----------
 export async function liqView() {
-  const [follow, watch, states, s, pairs, blocked, prices, last] = await Promise.all([
-    followState(),
+  const [auto, follow, watch, states, s, pairs, blocked, prices, last] = await Promise.all([
+    getAuto(), followState(),
     getWatch(), allStates(), getLiqSettings(), getPairs(), apiBlocked(), allTickers().catch(() => ({})), getMeta('liq:last'),
   ])
   const list = Object.entries(watch).map(([symbol, w]) => {
@@ -226,7 +230,7 @@ export async function liqView() {
     return { symbol, name: ASSET_MAP[short(symbol)]?.name || short(symbol), watch: w, price: prices[symbol] ?? st?.price ?? null, zones: st?.zones || [], ranges: st?.ranges || [], pend: (st?.eng?.pend || []).map(p => ({ type: p.type, side: p.zone.side, name: p.zone.names[0] })), last, at: st?.at || null, lastT: st?.eng?.lastT || null, err: st?.err || null, blocked: blocked[symbol] || null }
   })
   return {
-    list, settings: s, trades: await tradesView(prices), last, follow: follow?.on ? { ok: follow.ok, fresh: Date.now() - follow.at < STALE } : null, allowed: ordersAllowed(), max: MAX_WATCH,
+    list, auto, settings: s, trades: await tradesView(prices), last, follow: follow?.on ? { ok: follow.ok, fresh: Date.now() - follow.at < STALE } : null, allowed: ordersAllowed(), max: MAX_WATCH,
     pairs: pairs.filter(p => /^[A-Z0-9]+USDT$/.test(p.symbol)).map(p => [p.symbol, ASSET_MAP[short(p.symbol)]?.name || '', blocked[p.symbol] ? 0 : 1]), slow: openingNow(), at: Date.now(),
   }
 }

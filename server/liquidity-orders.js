@@ -1,5 +1,5 @@
-// Ordini della sezione Liquidità (Bitunix): apre e chiude solo Lorenzo, dalla pagina. Regole in docs/liquidita.md. Non toglierle:
-//  - solo con il codice di controllo (rotte in api/index.js) e con LIVE_TRADING=on e le chiavi Bitunix;
+// Ordini della sezione Liquidità (Bitunix): apre e chiude Lorenzo dalla pagina, oppure l'automatico su «Vero» (server/liquidity-auto.js). Regole in docs/liquidita.md. Non toglierle:
+//  - solo con il codice di controllo (rotte in api/index.js) o dall'automatico acceso con conferma, sempre con LIVE_TRADING=on e le chiavi Bitunix;
 //  - separati da Apertura USA: si salvano in wt_meta `liq:tr:<ora>`, mai in wt_positions; clientId con prefisso 'wl' (non 'wt'),
 //    quindi per la strategia sono posizioni non sue e non le tocca (server/live.js, regola 1); i loro positionId stanno in
 //    `liq:pos`, così la strategia non li conta nemmeno nel limite di posizioni. Qui si toccano solo posizioni registrate qui;
@@ -34,7 +34,7 @@ const LIQ_FEE = 0.1 // commissione di liquidazione stimata, come nella strategia
 // Dipendenze sostituibili nelle prove (tests/liquidity-orders.test.mjs)
 export const D = {
   bx, getPairs, getMeta, setMeta, now: () => Date.now(), wait: ms => new Promise(r => setTimeout(r, ms)), nyInfo: () => nyInfo(),
-  context: null, notify: async () => {}, // da server/liquidity.js: zone del titolo e notifiche
+  autoStops: null, context: null, notify: async () => {}, // da server/liquidity.js: zone del titolo e notifiche
   insert: async (key, value) => !(await db().from('wt_meta').insert({ key, value })).error,
   remove: key => q(db().from('wt_meta').delete().eq('key', key)),
   listTrades: async () => (await q(db().from('wt_meta').select('key, value').like('key', `${TR}%`).order('key', { ascending: false }).limit(400))).map(r => r.value).filter(Boolean),
@@ -90,19 +90,23 @@ export async function apiBlocked() {
   return out
 }
 
-// Risultato di oggi e pausa dopo due stop di fila (trade chiusi di questa sezione)
+// Risultato di oggi e pausa dopo due perdite di fila (trade chiusi di questa sezione). Il giorno conta tutto. La pausa conta solo le
+// perdite vere, oltre 0,25R: i pareggi (tra −0,25R e +0,25R) non contano e non interrompono la fila; un guadagno la azzera
 export function dayStats(trades, s, now) {
   const closed = trades.filter(t => t.status === 'closed').sort((a, b) => b.closedAt - a.closedAt), today = liqDay(now)
   const pnl = closed.filter(t => liqDay(t.closedAt) === today).reduce((x, t) => x + (t.pnl || 0), 0)
-  const isStop = t => t?.reason === 'stop' && t.pnl < 0
-  const until = isStop(closed[0]) && isStop(closed[1]) && s.pauseMin > 0 ? closed[0].closedAt + s.pauseMin * 60000 : 0
+  const r = t => (Number.isFinite(t.R) ? t.R : Math.sign(t.pnl || 0)), seq = closed.filter(t => Math.abs(r(t)) > 0.25)
+  const until = seq.length > 1 && r(seq[0]) < 0 && r(seq[1]) < 0 && s.pauseMin > 0 ? seq[0].closedAt + s.pauseMin * 60000 : 0
   const limit = s.capital * s.dayLossPct / 100
-  return { pnl, limit, over: pnl <= -limit, pauseUntil: until > now ? until : null, n: closed.filter(t => liqDay(t.closedAt) === today).length }
+  return { pnl, limit, over: pnl <= -limit, pauseUntil: until > now ? until : null, date: today, n: closed.filter(t => liqDay(t.closedAt) === today).length }
 }
+// Capitale dell'automatico: quello delle Regole, mai oltre il saldo vero di Bitunix tolti i fondi dedicati ad Apertura USA
+export const autoCapital = (s, acc, reserve = 0) => (acc ? Math.max(0, Math.min(s.capital, acc.equity - reserve)) : null)
 
 // ---------- Anteprima: tutti i numeri prima della conferma ----------
 // stop e target: quelli scelti da te se ci sono, altrimenti quelli dell'app per il lato scelto, ricalcolati adesso.
-export async function preview(input) {
+// auto = chiamata dell'automatico (server/liquidity-auto.js), mai dalla pagina: { sim } o { max }
+export async function preview(input, auto = null) {
   const perp = String(input.symbol || '').toUpperCase(), side = input.side === -1 ? -1 : input.side === 1 ? 1 : 0
   if (!/^[A-Z0-9]{2,24}$/.test(perp) || !side) throw new LiqError('Ordine non valido')
   const allowed = ordersAllowed()
@@ -124,6 +128,8 @@ export async function preview(input) {
   let ctx = null, seen0 = sig && settleSignal(sig, { price, now: D.now() })
   if (sig && !seen0.outcome) { ctx = await D.context(perp, input.tf).catch(() => null); if (ctx?.bars) seen0 = settleSignal(sig, { bars: ctx.bars, price, now: D.now() }) }
   const ended = seen0?.outcome || null, liveSig = ended ? null : sig
+  if (auto && !liveSig) throw new LiqError('Il segnale è già finito')
+  if (auto?.max && trades.filter(t => ['open', 'unknown', 'sending'].includes(t.status)).length >= auto.max) block('massimo', `Già ${auto.max} posizioni aperte`)
   const usable = liveSig && sig.side === side && D.now() - sig.at < 2 * 3600000 && side * (price - sig.stop) > 0 && side * (sig.targets[0].p - price) > 0
 
   let plan = null
@@ -143,7 +149,8 @@ export async function preview(input) {
   if (!okStop) block('stop', `Lo stop deve stare ${side > 0 ? 'sotto' : 'sopra'} il prezzo`)
   if (!okTarget) block('target', `Il target deve stare ${side > 0 ? 'sopra' : 'sotto'} il prezzo`)
   const lossUnit = Math.abs(price - stop) + (price + stop) * c
-  const riskUsd = s.capital * s.riskPct / 100
+  const cap = auto ? autoCapital(s, acc, st.reserve) ?? s.capital : s.capital
+  const riskUsd = cap * s.riskPct / 100
   const free = acc ? Math.max(0, acc.available) : null
   const adviceMargin = okStop ? Math.floor(riskUsd / lossUnit * price / lev * 100) / 100 : null
   const margin = input.margin === undefined || input.margin === null || input.margin === '' ? adviceMargin || 0 : +input.margin
@@ -171,7 +178,7 @@ export async function preview(input) {
   // avvisi: seconda conferma, poi si può procedere
   if (loss > riskUsd * 1.02) warn('rischio', `Rischi ${f2(loss)} USDT (${f2(loss / s.capital * 100)}% del capitale): il tuo limite è ${f2(riskUsd)} USDT (${s.riskPct}%)`)
   if (day.over && !s.dayBlock) warn('giorno', `Oggi sei a ${f2(day.pnl)} USDT: hai raggiunto il limite di perdita del giorno (${f2(day.limit)} USDT)`)
-  if (day.pauseUntil) warn('pausa', `Due stop di fila: pausa ancora per ${Math.ceil((day.pauseUntil - D.now()) / 60000)} minuti`)
+  if (day.pauseUntil) warn('pausa', `Due perdite di fila: pausa ancora per ${Math.ceil((day.pauseUntil - D.now()) / 60000)} minuti`)
   if (rr !== null && rr < s.minRR) warn('rr', `R:R netto ${f2(rr)}, sotto ${s.minRR}: costi e distanza dello stop pesano troppo`)
   const ref = liveSig || (recent && !(ended && recent.id === sig.id) && D.now() - recent.t < 3600000 && !settleSignal(recent, { bars: ctx?.bars, price, now: D.now() }).outcome ? recent : null)
   if (ref) {
@@ -183,8 +190,8 @@ export async function preview(input) {
   if (seen && okStop && Math.abs(price - seen) > 0.25 * Math.abs(price - stop)) warn('prezzo', `Il prezzo si è mosso da ${seen} a ${price} mentre confermavi: rileggi i numeri`)
   return {
     symbol: perp, side, price, stop, target, stopAuto: !uStop, targetAuto: !uTarget, stopWhy: uStop ? 'scelto da te' : plan.stopWhy, targetWhy: uTarget ? 'scelto da te' : plan.targets[0].why,
-    leverage: lev, maxLev, margin: usedMargin, marginAsked: margin, qty, notional, loss, lossPct: loss / s.capital * 100, gain, fees: qty * (price + stop) * FEE / 100, rr, liq, adviceMargin, riskUsd, free,
-    blocks, warnings, day, capital: s.capital, rule: s.exitOn ? exitOf(s) : null, be: bePrice(side, price), dec, tick: 10 ** -(dec ?? 2), sigId: liveSig ? input.sigId : null, sigEnd: ended, sig: ref ? { kind: ref.kind, grade: ref.grade, advice: ref.advice } : null, at: D.now(),
+    leverage: lev, maxLev, margin: usedMargin, marginAsked: margin, qty, notional, loss, lossPct: loss / cap * 100, gain, fees: qty * (price + stop) * FEE / 100, rr, liq, adviceMargin, riskUsd, free,
+    blocks, warnings, day, capital: cap, rule: s.exitOn || auto ? exitOf(s) : null, be: bePrice(side, price), dec, tick: 10 ** -(dec ?? 2), sigId: liveSig ? input.sigId : null, sigEnd: ended, sig: ref ? { kind: ref.kind, grade: ref.grade, advice: ref.advice } : null, at: D.now(),
   }
 }
 
@@ -197,18 +204,22 @@ async function claim(perp) {
   await D.remove(key)
   return (await D.insert(key, val)) ? key : null
 }
-export async function openTrade(input) {
+export async function openTrade(input, auto = null) {
   if (!ordersAllowed()) throw new LiqError('Ordini veri disattivati: servono LIVE_TRADING=on e le chiavi Bitunix', 403)
   const perp = String(input.symbol || '').toUpperCase()
   const key = await claim(perp)
   if (!key) throw new LiqError('Un ordine su questo titolo è già in corso: niente doppia apertura', 409)
-  try { return await doOpen(perp, input) } finally { await D.remove(key).catch(() => {}) }
+  try { return await doOpen(perp, input, auto) } finally { await D.remove(key).catch(() => {}) }
 }
-async function doOpen(perp, input) {
-  const p = await preview(input) // prezzo, stop, target e R:R ricalcolati adesso
+async function doOpen(perp, input, auto) {
+  const p = await preview(input, auto) // prezzo, stop, target e R:R ricalcolati adesso
   if (p.blocks.length) throw new LiqError(p.blocks.map(b => b.text).join(' · '), 400, { preview: p })
+  // in automatico nessuno può confermare: gli avvisi fermano l'entrata
+  if (auto) { const no = D.autoStops(p, await getLiqSettings()); if (p.sigEnd) no.unshift('Il segnale è già finito'); if (no.length) throw new LiqError(no.join(' · ')) }
+  else {
   const ack = new Set(Array.isArray(input.ack) ? input.ack : [])
   if (p.warnings.some(w => !ack.has(w.code))) return { needConfirm: true, preview: p }
+  }
   const { side, qty, stop, target, leverage } = p
   const [before, orders] = await Promise.all([D.bx.openPositions(perp), D.bx.pendingOrders(perp)])
   if (before.length) throw new LiqError('Su questo titolo c\'è già una posizione aperta su Bitunix')
@@ -217,7 +228,7 @@ async function doOpen(perp, input) {
 
   const sentAt = D.now()
   const t = {
-    id: String(sentAt), perp, side, leverage, qty, margin: p.margin, priceAtSend: p.price, entry: p.price, stop, stop0: stop, target, risk: p.loss, capital: p.capital, rr: p.rr,
+    id: String(sentAt), auto: !!auto, perp, side, leverage, qty, margin: p.margin, priceAtSend: p.price, entry: p.price, stop, stop0: stop, target, risk: p.loss, capital: p.capital, rr: p.rr,
     clientId: `${LIQ_PREFIX}${sentAt.toString(36)}`, openedAt: sentAt, status: 'sending', sigId: p.sigId, sig: p.sig, warnings: p.warnings.map(w => w.code), moves: [], rule: p.rule, slip: p.rule ? await exitSlip() : null, // l'uscita vale con i valori di adesso, anche se poi le Regole cambiano
   }
   await save(t) // registrato prima di inviare: qualunque cosa succeda dopo, il controllo ogni minuto lo ritrova
@@ -422,6 +433,7 @@ export const managed = t => t.status === 'open' && !!t.rule && !t.hand && !t.mus
 const same = (a, b) => Math.abs(a - b) <= Math.abs(b) * 1e-6
 async function takeHand(t, by, why) {
   t.hand = { at: D.now(), by, why }
+  t.handled = true // nello storico resta tra i presi in mano, anche se poi la ridai all'app
   await save(t)
   if (by === 'bitunix') await D.notify({ title: `${short(t.perp)}: presa in mano da te`, body: `Su Bitunix ${why}. L'app non la gestisce più: decidi tu. Stop attivo a ${t.stop}. Puoi ridarla all'app dalla pagina.`, tag: `liqhand-${t.id}`, perp: t.perp })
 }

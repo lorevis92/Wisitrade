@@ -10,7 +10,7 @@ const M1 = 60000, BEFORE = 80 * M1
 const all = async (prefix, limit) => (await q(db().from('wt_meta').select('key, value').like('key', `${prefix}%`).order('key', { ascending: false }).limit(limit))).filter(r => r.value)
 
 // candele chiuse da 1 minuto tra due orari, a pagine da 200 all'indietro
-async function minutes(perp, from, to) {
+export async function minutes(perp, from, to) {
   let out = [], end = to
   while (end > from) {
     const page = (await klines(perp, '1m', 200, { endTime: end })).filter(b => b.t <= end && (!out.length || b.t < out[0].t))

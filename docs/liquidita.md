@@ -1,6 +1,6 @@
 # Sezione Liquidità
 
-Sorveglia i titoli scelti su **Bitunix**, avvisa quando la mossa è stata fatta e suggerisce. Decide e apre solo Lorenzo. È separata da Apertura USA. Metodo dal manuale «Dalla parte della liquidità» (il PDF non è nel repository, che è pubblico). L'unico confronto sullo storico è quello delle uscite, sui segnali registrati. Le soglie segnate con ◆ sono scelte di chi ha scritto il codice, non del manuale, e non sono state verificate sui risultati.
+Sorveglia i titoli scelti su **Bitunix**, avvisa quando la mossa è stata fatta e suggerisce. Apre Lorenzo, oppure l'automatico se Lorenzo lo mette su «Vero». È separata da Apertura USA. Metodo dal manuale «Dalla parte della liquidità» (il PDF non è nel repository, che è pubblico). L'unico confronto sullo storico è quello delle uscite, sui segnali registrati. Le soglie segnate con ◆ sono scelte di chi ha scritto il codice, non del manuale, e non sono state verificate sui risultati.
 
 File: `shared/liquidity.js` (motore), `server/liquidity.js` (giro ogni minuto, notifiche, dati della pagina), `server/liquidity-orders.js` (ordini), `src/pages/Liquidity.jsx`, `src/components/LiqChart.jsx`, `LiqTrade.jsx`, `LiqGuide.jsx`.
 
@@ -43,6 +43,17 @@ Accesa di base, long e short, solo per le posizioni nuove: i valori delle Regole
 - **Modifiche su Bitunix**: stop tolto = rimesso con avviso (se non si riesce, chiusura). Stop spostato, target o secondo stop aggiunto, quantità o leva cambiate = «presa in mano» (`t.hand`) con avviso: l'app non sposta più niente. «Ridai all'app» riparte dallo stop attuale e toglie il target da Bitunix. Il margine aggiunto a mano non si riconosce.
 - **Storico**: `server/liquidity-replay.js` rivede ogni segnale su candele da 1 minuto (le più fini di Bitunix) con stop o target, «Pareggio e segui» e la stretta (0,03%; 1 ATR tra 0,10% e 0,25%). Dentro una candela conta il caso peggiore, segnato come dubbio. Risultati in `liq:x:<id>`, ricalcolati se cambiano i valori nelle Regole.
 
+## Automatico
+`server/liquidity-auto.js`, scelta in wt_meta `liq:auto`, spento di base: **Spento**, **Solo registra** (nessun ordine), **Vero** (solo con conferma, `LIVE_TRADING=on` e chiavi).
+- Filtri nelle Regole: titoli ammessi (tra i seguiti), comportamenti, voto minimo B, solo convenienti, leva, posizioni massime 2 (tutte quelle della sezione, anche le tue). «Conveniente» = strada fino al target rispetto allo stop, tolti i costi (R:R netto) almeno pari al minimo. Entra solo se il lato è suggerito; con i filtri allargati da Lorenzo (voto C o anche non convenienti) anche con «meglio stare fuori», mai con «aspetta il retest».
+- Un segnale si decide una volta sola (`liq:au:<id>`, chiave primaria, scritta prima dell'ordine) e una decisione alla volta (`liq:op:auto`). Non entra con più di 2 minuti di ritardo dalla chiusura della candela, segnale finito, prezzo spostato oltre il 25% della distanza dello stop, titolo già in posizione, massimo raggiunto. Il motivo si salva e si vede nello Storico.
+- L'ordine passa da `openTrade` con tutte le protezioni; gli avvisi che a mano chiedono conferma qui fermano l'entrata. Uscita sempre «Pareggio e segui».
+- Capitale = quello delle Regole, mai oltre il saldo vero di Bitunix meno i fondi dedicati ad Apertura USA non impegnati (solo se il suo Reale Bitunix è acceso). Rischio, margine e limite del giorno si calcolano su quello.
+- Limite del giorno: conta tutto, anche i trade a mano. Pausa: due perdite di fila oltre 0,25R; i risultati tra −0,25R e +0,25R non contano e non interrompono la fila. Un avviso solo per ogni fermata.
+- **Solo registra**: trade in `liq:sim:*` con gli stessi filtri e limiti (calcolati sui trade registrati), seguiti ogni minuto su candele da 1 minuto. L'entrata è al prezzo letto in quel momento, senza lo slittamento di un ordine vero.
+- Spegnere ferma solo le nuove entrate. «Chiudi tutto» chiude le posizioni della sezione e non cambia l'automatico.
+- Una posizione aperta qui prima delle 9:25 di New York su un titolo di Apertura USA fa saltare quel trade ad Apertura USA (regola delle posizioni non sue): per evitarlo si toglie il titolo dagli ammessi.
+
 ## Limite di richieste
 `server/rate.js`. Bitunix accetta circa 10 richieste al secondo. Quelle di Apertura USA non passano da qui e non aspettano mai (8 al secondo, 9 con la lettura dei prezzi del controllo veloce). Liquidità prende un posto per richiesta in `liq:rate:<secondo>:<posto>`, comune a tutte le funzioni: 5 al secondo, 2 mentre Apertura USA lavora. I primi posti sono solo per posizioni e ordini, mai per le candele.
 
@@ -67,7 +78,7 @@ Accesa di base, long e short, solo per le posizioni nuove: i valori delle Regole
 Parte dalla stessa chiamata `/api/cron/tick`, in background e con il suo blocco (`liq:lock`). Tra le 7:50 e le 16:35 di New York comincia solo quando il controllo della strategia ha finito. Le candele hanno al massimo una richiesta al secondo mentre Apertura USA lavora, altrimenti tre (vedi «Limite di richieste»). Massimo 40 titoli.
 
 ## Ordini veri
-Solo dalla pagina, con il codice di controllo, `LIVE_TRADING=on` e le chiavi Bitunix.
+Dalla pagina, con il codice di controllo, o dall'automatico su «Vero». Sempre con `LIVE_TRADING=on` e le chiavi Bitunix.
 
 Sempre attivo, non si spegne:
 - margine isolato impostato e riletto prima dell'ordine;
@@ -76,11 +87,11 @@ Sempre attivo, non si spegne:
 - una posizione per titolo, niente apertura se sul titolo c'è già una posizione o un ordine, prenotazione contro il doppio tocco (`liq:claim:`);
 - dalle 9:25 alle 10:00 di New York i titoli di Apertura USA sono riservati a lei, se il suo Reale Bitunix è attivo.
 
-Avvisi con seconda conferma, poi si procede: rischio oltre lo 0,4%, perdita del giorno 2% (giorno italiano), pausa di 20 minuti dopo due stop di fila, R:R netto sotto 1,5, lato contro il suggerimento, prezzo mosso di oltre un quarto della distanza dello stop, uso dei fondi dedicati ad Apertura USA. L'opzione «Blocca» trasforma in blocco solo la perdita del giorno.
+A mano, avvisi con seconda conferma, poi si procede: rischio oltre lo 0,4%, perdita del giorno 2% (giorno italiano), pausa di 20 minuti dopo due perdite di fila oltre 0,25R, R:R netto sotto 1,5, lato contro il suggerimento, prezzo mosso di oltre un quarto della distanza dello stop, uso dei fondi dedicati ad Apertura USA. L'opzione «Blocca» trasforma in blocco solo la perdita del giorno.
 
 Separazione: clientId `wl…`, registro in `liq:tr:*`, positionId aperti in `liq:pos`. Apertura USA non li tocca (non sono suoi) e non li conta nel limite di posizioni (`strategySymbols` in `server/strategy.js`). Il saldo del conto Bitunix resta comune.
 
 ## Dati (tutti in `wt_meta`, nessuna tabella nuova)
-`liq:watch`, `liq:state:<titolo>`, `liq:sig:<ora>:<titolo>:<tipo>`, `liq:devices`, `liq:settings`, `liq:tr:<ora>`, `liq:pos`, `liq:noapi`, `liq:claim:<titolo>`, `liq:lock`, `liq:last`, `liq:follow`, `liq:fx:<id>`, `liq:op:<id>`, `liq:x:<id>`, `liq:rate:*` (si puliscono da soli). Non vanno cancellati.
+`liq:watch`, `liq:state:<titolo>`, `liq:sig:<ora>:<titolo>:<tipo>`, `liq:devices`, `liq:settings`, `liq:tr:<ora>`, `liq:pos`, `liq:noapi`, `liq:claim:<titolo>`, `liq:lock`, `liq:last`, `liq:follow`, `liq:fx:<id>`, `liq:op:<id>`, `liq:x:<id>`, `liq:auto`, `liq:au:<id>`, `liq:sim:*`, `liq:autostop`, `liq:rate:*` (si puliscono da soli). Non vanno cancellati.
 
-Prove (exchange finto, nessun ordine vero): `node tests/liquidity-engine.test.mjs`, `node tests/liquidity-orders.test.mjs`, `node tests/liquidity-exit.test.mjs`.
+Prove (exchange finto, nessun ordine vero): `node tests/liquidity-engine.test.mjs`, `node tests/liquidity-orders.test.mjs`, `node tests/liquidity-exit.test.mjs`, `node tests/liquidity-auto.test.mjs`.

@@ -33,7 +33,7 @@ export function Footer() {
       <div className="wrap">
         <div className="row"><span><span className="brand">WiSi<b>VERSE</b></span> Part of the WiSiVERSE ecosystem</span><a href="https://wisiverse.com" target="_blank" rel="noreferrer">wisiverse.com</a></div>
         <p className="disclaimer">
-          Wisi Trade esegue la strategia Apertura USA con regole automatiche. La sezione Liquidità sorveglia e avvisa: lì decidi e apri tu. Non è consulenza finanziaria. Il trading con leva può far perdere più del capitale investito. La modalità Reale apre e chiude ordini veri sui tuoi conti Bitunix e Bitget: usala con somme che puoi permetterti di perdere.
+          Wisi Trade esegue la strategia Apertura USA con regole automatiche. La sezione Liquidità sorveglia e avvisa: lì apri tu, oppure l'automatico se lo metti su «Vero». Non è consulenza finanziaria. Il trading con leva può far perdere più del capitale investito. La modalità Reale apre e chiude ordini veri sui tuoi conti Bitunix e Bitget: usala con somme che puoi permetterti di perdere.
         </p>
       </div>
     </footer>
