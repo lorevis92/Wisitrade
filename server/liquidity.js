@@ -1,12 +1,12 @@
 // Sezione Liquidità lato server: sorveglianza dei titoli seguiti, storico dei segnali, notifiche e dati della pagina.
 // Regole in docs/liquidita.md. Tutto in wt_meta con prefisso `liq:` (nessuna tabella nuova):
 //  liq:watch { TITOLO: regole } · liq:state:<titolo> stato del motore · liq:sig:<ora>:<titolo>:<tipo> storico dei segnali ·
-//  liq:devices dispositivi con gli avvisi · liq:settings · liq:tr:* e liq:pos (server/liquidity-orders.js).
+//  liq:devices iscritti di prima (ora tutti in wt_subs, server/push.js) · liq:settings · liq:tr:* e liq:pos (server/liquidity-orders.js).
 // Apertura USA ha la precedenza: questo giro parte dalla rotta del controllo ogni minuto ma fuori dal suo blocco, dopo di lui
 // negli orari di borsa; tra le 9:25 e le 10:05 di New York fa al massimo una richiesta di dati al secondo.
 import { klines, allTickers } from './bitunix.js'
 import { db, q, getMeta, setMeta } from './db.js'
-import { deliver } from './push.js'
+import { notifyAll } from './push.js'
 import { getPairs } from './pairs.js'
 import { nyInfo } from './session.js'
 import { ASSET_MAP } from '../shared/assets.js'
@@ -15,7 +15,7 @@ import { advance, cleanWatch, cleanLiqSettings, followOutcome, settleSignal, wan
 import { D as O, guard, tradesView, getLiqSettings, apiBlocked, ordersAllowed, LiqError } from './liquidity-orders.js'
 
 export const MAX_WATCH = 40
-const WATCH = 'liq:watch', STATE = 'liq:state:', SIG = 'liq:sig:', DEV = 'liq:devices', LOCK = 'liq:lock'
+const WATCH = 'liq:watch', STATE = 'liq:state:', SIG = 'liq:sig:', LOCK = 'liq:lock'
 const BARS = 400
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const short = p => p.replace(/USDT$/, '')
@@ -132,12 +132,7 @@ export function infoPayload(perp, x, tf) {
   if (x.type === 'sweep') return { title: `${short(perp)}: sweep in corso, aspetto la conferma`, body: `Bucato ${x.level.name} (${px(x.level.lo)}). Non è un'entrata: decide la candela dopo.`, url, tag: `liqs-${perp}`, actions, guide: guide('sweep') }
   return { title: `${short(perp)}: setup annullato`, body: `${x.level.name} (${px(x.level.lo)}): ${x.why}.`, url, tag: `liqs-${perp}`, actions, guide: guide('sweep') }
 }
-export async function pushAll(payloads) {
-  const ids = Object.keys((await getMeta(DEV)) || {})
-  if (!payloads.length || !ids.length) return { sent: 0 }
-  const subs = await q(db().from('wt_subs').select('*').in('id', ids))
-  return deliver(payloads.flatMap(p => subs.map(sub => ({ sub, payload: p, topic: p.tag }))))
-}
+export const pushAll = notifyAll // stessi dispositivi delle operazioni; non lancia mai errori
 O.notify = p => pushAll([{ ...p, url: `/liquidita?s=${p.perp}` }]).catch(() => {})
 O.context = async (perp, tf) => {
   const w = (await getWatch())[perp]
@@ -174,7 +169,7 @@ export async function runLiquidity({ budgetMs = 45000 } = {}) {
           const pay = r.fresh.filter(x => wantsSignal(w, x) && ok(x.t)).map(x => signalPayload(x, { minRR: s.minRR, blocked: blocked[perp] }))
           if (w.alerts) for (const x of r.infos) if (ok(x.t) && ((x.type === 'range' && w.range) || (x.type === 'sweep' && w.sweep) || (x.type === 'annullato' && w.cancel))) pay.push(infoPayload(perp, x, w.tf))
           await pushAll(pay)
-        } catch (e) { out.errors.push(`${perp}: ${e.message}`); await setMeta(STATE + perp, { ...(states[perp] || {}), at: Date.now(), err: e.message }).catch(() => {}) }
+        } catch (e) { out.errors.push(`${perp}: ${e.message}`); await getMeta(STATE + perp).then(x => setMeta(STATE + perp, { ...(x || {}), at: Date.now(), err: e.message })).catch(() => {}) } // stato riletto: quello di inizio giro può essere già superato
       }
     }
     await Promise.all([worker(), worker(), worker()])
@@ -199,8 +194,8 @@ async function allStates() {
 
 // ---------- Pagina ----------
 export async function liqView() {
-  const [watch, states, s, pairs, blocked, prices, devices, last] = await Promise.all([
-    getWatch(), allStates(), getLiqSettings(), getPairs(), apiBlocked(), allTickers().catch(() => ({})), getMeta(DEV), getMeta('liq:last'),
+  const [watch, states, s, pairs, blocked, prices, last] = await Promise.all([
+    getWatch(), allStates(), getLiqSettings(), getPairs(), apiBlocked(), allTickers().catch(() => ({})), getMeta('liq:last'),
   ])
   const list = Object.entries(watch).map(([symbol, w]) => {
     const st = states[symbol]
@@ -213,7 +208,7 @@ export async function liqView() {
     return { symbol, name: ASSET_MAP[short(symbol)]?.name || short(symbol), watch: w, price: prices[symbol] ?? st?.price ?? null, zones: st?.zones || [], ranges: st?.ranges || [], pend: (st?.eng?.pend || []).map(p => ({ type: p.type, side: p.zone.side, name: p.zone.names[0] })), last, at: st?.at || null, lastT: st?.eng?.lastT || null, err: st?.err || null, blocked: blocked[symbol] || null }
   })
   return {
-    list, settings: s, trades: await tradesView(prices), last, allowed: ordersAllowed(), devices: Object.keys(devices || {}).length, max: MAX_WATCH,
+    list, settings: s, trades: await tradesView(prices), last, allowed: ordersAllowed(), max: MAX_WATCH,
     pairs: pairs.filter(p => /^[A-Z0-9]+USDT$/.test(p.symbol)).map(p => [p.symbol, ASSET_MAP[short(p.symbol)]?.name || '', blocked[p.symbol] ? 0 : 1]), slow: openingNow(), at: Date.now(),
   }
 }
@@ -278,14 +273,6 @@ export async function setWatch(perp, watch) {
   // prima situazione subito, senza aspettare il prossimo minuto (i segnali del passato non generano avvisi)
   if (all[perp] && (await getMeta(STATE + perp))?.eng?.tf !== all[perp].tf) await refresh(perp, all[perp], { minRR: (await getLiqSettings()).minRR }).catch(() => {})
   return { watch: all[perp] || null }
-}
-export async function setDevice(endpoint, on) {
-  const sub = typeof endpoint === 'string' ? await q(db().from('wt_subs').select('id').eq('endpoint', endpoint).maybeSingle()) : null
-  if (!sub) { if (!on) return { on: false }; throw new LiqError('Attiva prima le notifiche su questo dispositivo') }
-  const all = (await getMeta(DEV)) || {}
-  if (on) all[sub.id] = Date.now(); else delete all[sub.id]
-  await setMeta(DEV, all)
-  return { on: !!on }
 }
 export async function saveLiqSettings(x) {
   const s = cleanLiqSettings({ ...(await getLiqSettings()), ...x })

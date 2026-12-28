@@ -8,7 +8,7 @@ import { archiveStatus, fillArchive, loadDays, dayBars, EXTRA_SYMBOLS } from '..
 import { db, q, getMeta, setMeta } from '../server/db.js'
 import { klinesBack } from '../server/bitunix.js'
 import { nyInfo } from '../server/session.js'
-import { sendPush } from '../server/push.js'
+import { subscribe, pushStatus, testPush, ackPush } from '../server/push.js'
 import { tick } from '../server/tick.js'
 import { closeManual, liveAllowed } from '../server/strategy.js'
 import { ensureIndex, getIndexRaw, indexOf } from '../server/mindex.js'
@@ -23,7 +23,7 @@ import { adapter, adapterOf } from '../server/exchanges/index.js'
 import { EX_LIST, DEFAULT_EX, ACCOUNT_KEYS, isEx, liveKey, kindOf, exOf, isAccount, acctName, exName, exSuffix, prepDay } from '../shared/venues.js'
 import { skipKey, brakeKey } from '../server/strategy.js'
 import { cmpKey } from '../server/compare.js'
-import { runLiquidity, strategyHours, liqView, liqChart, signalHistory, setWatch, setDevice, saveLiqSettings } from '../server/liquidity.js'
+import { runLiquidity, strategyHours, liqView, liqChart, signalHistory, setWatch, saveLiqSettings } from '../server/liquidity.js'
 import { preview, openTrade, closeTrade, moveTrade } from '../server/liquidity-orders.js'
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status } }
@@ -330,19 +330,12 @@ async function route(req, url) {
   }
 
   // ---- Notifiche push ----
-  if (path === '/push/key') return { key: process.env.VAPID_PUBLIC_KEY || null }
+  if (path === '/push/key') return { key: process.env.VAPID_PUBLIC_KEY?.trim() || null }
 
   if (path === '/push/subscribe' && m === 'POST') {
     const sub = body.subscription
     if (!sub?.endpoint?.startsWith('https://') || sub.endpoint.length > 1000 || !sub.keys?.p256dh || !sub.keys?.auth) throw new HttpError(400, 'Iscrizione non valida')
-    const id = crypto.createHash('sha256').update(sub.endpoint).digest('hex').slice(0, 24)
-    const now = Date.now()
-    // gli avvisi delle operazioni della strategia solo con il codice di controllo
-    const tradeAlerts = body.tradeAlerts === true && isAdmin(req)
-    await q(db().from('wt_subs').upsert({
-      id, endpoint: sub.endpoint, p256dh: sub.keys.p256dh, auth: sub.keys.auth, trade_alerts: tradeAlerts, last_seen: now, created_at: now,
-    }, { onConflict: 'endpoint' }))
-    return { ok: true, id, tradeAlerts }
+    return subscribe(body, isAdmin(req))
   }
 
   if (path === '/push/unsubscribe' && m === 'POST') {
@@ -350,11 +343,13 @@ async function route(req, url) {
     return { ok: true }
   }
 
+  if (path === '/push/status' && m === 'POST') return pushStatus(body.endpoint)
+  if (path === '/push/ack' && m === 'POST') return ackPush(body.ack)
+
   if (path === '/push/test' && m === 'POST') {
-    const sub = body.endpoint ? await q(db().from('wt_subs').select('*').eq('endpoint', body.endpoint).maybeSingle()) : null
-    if (!sub) throw new HttpError(404, 'Iscrizione non trovata')
-    const status = await sendPush(sub, { title: 'Wisi Trade', body: 'Le notifiche funzionano. Ti avviso a ogni operazione della strategia.', url: '/' })
-    return { ok: status >= 200 && status < 300, status }
+    const r = await testPush(body.endpoint)
+    if (!r) throw new HttpError(404, 'Iscrizione non trovata: spegni e riaccendi le notifiche')
+    return r
   }
 
   // ---- Strategia (solo con il codice di controllo) ----
@@ -568,7 +563,6 @@ async function route(req, url) {
       if (path === '/liq/signals') return { signals: await signalHistory() }
     } else if (m === 'POST') {
       if (path === '/liq/watch') return setWatch(sym, body.watch === null ? null : body.watch || {})
-      if (path === '/liq/device') return setDevice(body.endpoint, body.on === true)
       if (path === '/liq/settings') return { settings: await saveLiqSettings(body.settings || {}) }
       if (path === '/liq/preview') return preview(body)
       if (path === '/liq/open') return openTrade(body)

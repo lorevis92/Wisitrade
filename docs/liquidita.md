@@ -45,7 +45,10 @@ Nessun avviso per centro del range, zona grigia, code isolate, oscillatori o ord
 ## Notifiche
 - Per titolo: comportamenti, voto minimo, solo convenienti. Accesi di base: range riconosciuto e mossa fatta. Spenti: sweep in corso, setup annullato.
 - Una volta sola: ogni segnale ha una riga con chiave unica e si avvisa solo se l'inserimento riesce. Niente avvisi più vecchi di 6 minuti dopo un'interruzione.
-- I dispositivi si iscrivono dalla sezione. Il tocco apre il pannello di quel segnale, sul suo grafico; «Cos'è?» apre la Guida (dove il sistema non mostra i pulsanti nelle notifiche, come iPhone, il link è nel segnale).
+- Un solo interruttore (Liquidità o Impostazioni) per operazioni e Liquidità. All'apertura l'app controlla l'iscrizione e la rifà se è scaduta, sparita, rifiutata o creata con un'altra chiave.
+- Esito di ogni invio in `push:dev:<id>` (ultimi 12), con la conferma del telefono quando la notifica compare. In pagina: dispositivo, ultimo invio, esito, motivo, «Prova notifica» e passi per Samsung. Un invio fallito non ferma mai il giro né gli ordini.
+- Causa delle notifiche mai arrivate fino al 28/12/2026: `VAPID_SUBJECT` senza `mailto:` bloccava ogni invio e l'errore era ignorato. Ora si corregge da solo (`vapidSubject` in `server/push.js`).
+- Il tocco apre il pannello di quel segnale, sul suo grafico; «Cos'è?» apre la Guida (dove il sistema non mostra i pulsanti nelle notifiche, come iPhone, il link è nel segnale).
 
 ## Giro ogni minuto e precedenza di Apertura USA
 Parte dalla stessa chiamata `/api/cron/tick`, in background e con il suo blocco (`liq:lock`). Tra le 7:50 e le 16:35 di New York comincia solo quando il controllo della strategia ha finito. Tra le 9:25 e le 10:05 fa al massimo una richiesta di candele al secondo (altrimenti quattro). Massimo 40 titoli.

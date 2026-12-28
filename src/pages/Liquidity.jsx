@@ -4,8 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useSearchParams } from 'react-router-dom'
 import { get, post, fmtPrice, fmtUsd, fmtSigned, ago } from '../lib/api.js'
 import { load, save } from '../lib/store.js'
-import { currentSubscription, enablePush, syncSubscription, pushSupported, isIOS, isStandalone } from '../lib/push.js'
-import { useApp } from '../App.jsx'
+import PushPanel from '../components/PushPanel.jsx'
 import Icon from '../components/Icon.jsx'
 import Table from '../components/Table.jsx'
 import { KINDS, KIND_LIST, GRADES, ADVICE, rangeInfo } from '@shared/liquidity.js'
@@ -31,24 +30,6 @@ function Gate({ onOk }) {
       {err && <div className="warn">{err}</div>}
     </form>
   )
-}
-
-// Avvisi su questo dispositivo: servono le notifiche attive e l'iscrizione alla sezione
-function DeviceAlerts() {
-  const { setPushOn } = useApp()
-  const [on, setOn] = useState(() => load('liqDevice', false)), [busy, setBusy] = useState(false), [err, setErr] = useState(null)
-  useEffect(() => { if (on) currentSubscription().then(async s => { if (!s) return setOn(false); await post('/api/liq/device', { endpoint: s.endpoint, on: true }) }).catch(() => setOn(false)) }, [])
-  const toggle = async () => {
-    setBusy(true); setErr(null)
-    try {
-      let s = await currentSubscription()
-      if (!on && !s) { s = await enablePush(); setPushOn(true) } else if (!on) await syncSubscription(s)
-      if (s) await post('/api/liq/device', { endpoint: s.endpoint, on: !on })
-      save('liqDevice', !on); setOn(!on)
-    } catch (e) { setErr(e.message) } finally { setBusy(false) }
-  }
-  if (!pushSupported() || (isIOS() && !isStandalone())) return <div className="note">{isIOS() ? 'Per gli avvisi su iPhone installa l\'app: Condividi, poi «Aggiungi alla schermata Home».' : 'Questo browser non supporta le notifiche.'}</div>
-  return <><label className="toggle" style={{ borderTop: 0 }}><span>Avvisi su questo dispositivo<div className="note">Arrivano anche ad app chiusa, 24 ore su 24.</div></span><input type="checkbox" checked={on} disabled={busy} onChange={toggle} /></label>{err && <div className="warn">{err}</div>}</>
 }
 
 // Dove sta il prezzo tra i due bordi (o tra i livelli più vicini)
@@ -258,14 +239,14 @@ export default function Liquidity() {
       {tab === 'guida' && <LiqGuide open={params.get('k')} />}
       {tab !== 'guida' && !view && !err && <div className="card empty">Carico la sezione…</div>}
       {tab === 'storico' && view && <History view={view} go={go} />}
-      {tab === 'regole' && view && <><Rules view={view} reload={reload} /><div className="card"><DeviceAlerts /></div></>}
+      {tab === 'regole' && view && <><Rules view={view} reload={reload} /><div className="card"><PushPanel /></div></>}
       {tab === 'sorveglia' && view && (symbol ? <SymbolView key={symbol} symbol={symbol} view={view} params={params} go={go} reload={reload} /> : <>
         {(day.over || day.pauseUntil) && <div className="warn bad">{day.over ? `Limite di perdita del giorno raggiunto: ${fmtSigned(day.pnl)} USDT su ${fmtUsd(-day.limit)}.` : `Due stop di fila: pausa fino alle ${new Date(day.pauseUntil).toLocaleTimeString('it-CH', { hour: '2-digit', minute: '2-digit' })}. Rileggi il contesto.`}</div>}
         <OpenTrades trades={view.trades.open} onDone={reload} onOpen={s => go({ s })} />
         {view.list.length ? <div className="liq-watch">{view.list.map(x => <WatchRow key={x.symbol} x={x} onOpen={s => go({ s })} />)}</div> : <div className="card empty">Non segui ancora nessun titolo. Cercane uno e premi Segui sul grafico.</div>}
         <div className="note liq-last">{view.last ? `Ultimo controllo ${ago(view.last.at)}` : 'Primo controllo entro un minuto'} · {view.list.length} titoli su {view.max} · oggi {fmtSigned(day.pnl)} USDT in questa sezione</div>
         <Finder pairs={view.pairs} onOpen={s => go({ s })} />
-        <div className="card"><DeviceAlerts /></div>
+        <div className="card"><PushPanel /></div>
       </>)}
     </div>
   )
