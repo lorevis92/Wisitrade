@@ -53,6 +53,9 @@ export const tightOf = s => ({ ...exitOf(s), beMargin: s.sMargin, trailAtr: s.sA
 export const upnlOf = (t, px) => (px > 0 ? t.side * (px - t.entry) * t.qty - t.qty * (t.entry + px) * FEE / 100 : null)
 export const CASHBACK = 30 // % delle commissioni, solo mostrato: mai contato
 
+// cashback stimato di un segnale, in R (30% delle commissioni di entrata e uscita): mostrato a parte, mai dentro il risultato
+export const cashbackR = g => (g?.entry > 0 && g.stop > 0 ? CASHBACK / 100 * 2 * g.entry * FEE / 100 / (Math.abs(g.entry - g.stop) + (g.entry + g.stop) * COST_PCT / 200) : null)
+
 // ---------- Uscita «Pareggio e segui» ----------
 // Pareggio netto: il prezzo a cui, pagate le commissioni vere dei due lati (fee, % per lato) e lo slittamento medio d'uscita (slip, %), il risultato è zero
 export function bePrice(side, entry, fee = FEE, slip = SLIP) {

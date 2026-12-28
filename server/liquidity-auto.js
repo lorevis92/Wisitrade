@@ -4,7 +4,7 @@
 // quello che a mano è un avviso (rischio, giorno, pausa, riserva di Apertura USA) qui ferma l'entrata.
 // Solo registra: nessun ordine; il trade finto sta in `liq:sim:*` e si segue su candele da 1 minuto con la stessa uscita.
 import { D, LiqError, ordersAllowed, getLiqSettings, preview, openTrade, dayStats, withOp, exitSlip, autoCapital, closeTrade, getTrade } from './liquidity-orders.js'
-import { minutes } from './liquidity-replay.js'
+import { minutes } from './minutes.js'
 import { db, q } from './db.js'
 import { asLiq } from './rate.js'
 import { replaySignal, exitOf, autoWants, KINDS, LIQ_PERP } from '../shared/liquidity.js'

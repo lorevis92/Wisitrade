@@ -10,12 +10,13 @@ import { notifyAll } from './push.js'
 import { asLiq, usaBusy, cleanSlots } from './rate.js'
 import { F, followState, STALE } from './liquidity-follow.js'
 import { autoSignal, autoTick, getAuto } from './liquidity-auto.js'
-import { replaySignals, replayMap } from './liquidity-replay.js'
+import { replaySignals, replayMap, replayOf } from './liquidity-replay.js'
+import { P as PV, paperGhosts } from './liquidity-paper.js'
 import { nyInfo } from './session.js'
 import { ASSET_MAP } from '../shared/assets.js'
 import { isTradingDay } from '../shared/opening.js'
-import { advance, atrOf, cleanWatch, cleanLiqSettings, followOutcome, settleSignal, wantsSignal, rangeInfo, inScope, LIQ_PERP, LIQ_TF, TF_MS, KINDS, ADVICE, WATCH_DEFAULTS } from '../shared/liquidity.js'
-import { D as O, guard, tradesView, getLiqSettings, apiBlocked, ordersAllowed, LiqError } from './liquidity-orders.js'
+import { advance, atrOf, cleanWatch, cleanLiqSettings, followOutcome, settleSignal, wantsSignal, cashbackR, rangeInfo, inScope, LIQ_PERP, LIQ_TF, TF_MS, KINDS, ADVICE, WATCH_DEFAULTS } from '../shared/liquidity.js'
+import { D as O, guard, tradesView, getLiqSettings, apiBlocked, ordersAllowed, exitSlip, LiqError } from './liquidity-orders.js'
 
 const WATCH = 'liq:watch', STATE = 'liq:state:', SIG = 'liq:sig:', LOCK = 'liq:lock'
 const BARS = 400
@@ -153,6 +154,9 @@ F.atr = async perp => {
   return x.v
 }
 
+// La Prova (conto finto) riusa zone, ATR, slittamento misurato e notifiche; non conosce nessuna funzione che invia ordini
+Object.assign(PV, { context: O.context, atr: p => F.atr(p), slip: () => exitSlip(), notify: p => pushAll([{ ...p, url: '/liquidita?tab=prova' }]) })
+
 // ---------- Giro ogni minuto ----------
 export const runLiquidity = opt => asLiq('candele', () => cycle(opt))
 async function cycle({ budgetMs = 45000 } = {}) {
@@ -193,6 +197,8 @@ async function cycle({ budgetMs = 45000 } = {}) {
     out.left = queue.length
     try { out.settled = await settleByPrice(watch) } catch (e) { out.errors.push(`esiti: ${e.message}`) }
     try { const a = await autoTick(); if (a.errors) out.errors.push(...a.errors) } catch (e) { out.errors.push(`automatico: ${e.message}`) }
+    // Prova: come sarebbero finiti i trade chiusi a mano, ogni 5 minuti
+    if (new Date().getUTCMinutes() % 5 === 2 && !(await usaBusy())) try { await paperGhosts() } catch (e) { out.errors.push(`prova: ${e.message}`) }
     // storico a 1 minuto con le due uscite: ogni 10 minuti, solo se Apertura USA è ferma
     if (new Date().getUTCMinutes() % 10 === 3 && Date.now() - t0 < 25000 && !(await usaBusy())) try { out.replay = await replaySignals() } catch (e) { out.errors.push(`storico: ${e.message}`) }
     // titoli non più seguiti con segnali ancora aperti: si completa solo l'esito, ogni quarto d'ora
@@ -253,6 +259,8 @@ export async function liqChart(sigId = null) {
     return x
   }
   const [signals, warm] = await Promise.all([saved, warm0].map(l => Promise.all(l.filter(x => x.t >= c.bars[0].t).map(settle))))
+  const xs = await replayOf([...signals, ...(focus ? [focus] : [])].filter(x => x.outcome).map(x => x.id)).catch(() => ({}))
+  for (const g of [...signals, ...(focus ? [focus] : [])]) { g.x = xs[g.id] || null; g.cb = cashbackR(g) }
   if (focus) focus = signals.find(x => x.id === focus.id) || (inScope(focus) ? await settle(focus) : null)
   return {
     symbol: perp, tf, watch: w, defaults: WATCH_DEFAULTS, price, bars: c.bars, live, atr: c.atr, zones: near(c.zones, price, 8), ranges: c.ranges, past: c.state.past,
@@ -279,7 +287,7 @@ export async function signalHistory() {
   const [prices, xs] = await Promise.all([out.some(x => !x.outcome) ? allTickers().catch(() => ({})) : {}, replayMap().catch(() => ({}))])
   return out.filter(inScope).map(x => {
     const y = x.outcome ? x : settleSignal(x, { price: prices[x.symbol] })
-    return { ...Object.fromEntries(LIGHT.map(k => [k, y[k] ?? null])), x: xs[x.id] || null }
+    return { ...Object.fromEntries(LIGHT.map(k => [k, y[k] ?? null])), x: xs[x.id] || null, cb: cashbackR(x) }
   })
 }
 // Regole degli avvisi e disegni di BTC. Le righe degli altri titoli restano come sono.

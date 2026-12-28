@@ -1,6 +1,6 @@
 // Sezione Liquidità (solo BTC a 5 minuti su Bitunix): l'app sorveglia range e livelli, avvisa a mossa fatta e suggerisce.
 // Si apre sul grafico di BTC, con sotto stato, posizione aperta e segnali.
-// Regole in docs/liquidita.md. Separata da Apertura USA. Indirizzi: ?tab=storico|guida|regole; ?sig= apre un segnale, ?t= un momento del grafico.
+// Regole in docs/liquidita.md. Separata da Apertura USA. Indirizzi: ?tab=prova|storico|guida|regole; ?sig= apre un segnale, ?t= un momento del grafico.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, Fragment } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { get, post, fmtPrice, fmtUsd, fmtSigned, ago } from '../lib/api.js'
@@ -8,14 +8,17 @@ import { load, save } from '../lib/store.js'
 import PushPanel from '../components/PushPanel.jsx'
 import AutoCard, { AutoHistory } from '../components/LiqAuto.jsx'
 import Table from '../components/Table.jsx'
-import { feed, useLive, useLivePrice } from '../lib/live.js'
+import { feed, useLive } from '../lib/live.js'
 import { KINDS, KIND_LIST, GRADES, LIQ_PERP, rangeInfo } from '@shared/liquidity.js'
 import LiqGuide from '../components/LiqGuide.jsx'
 import { LiqPanel, OpenTrades, ENDED } from '../components/LiqTrade.jsx'
+import Head from '../components/LiqHead.jsx'
+const LiqProva = lazy(() => import('../components/LiqProva.jsx'))
 const LiqChart = lazy(() => import('../components/LiqChart.jsx'))
 
 const keyOf = g => g && (g.id || `${g.t}|${g.kind}|${g.side}`) // come sigKey di LiqChart, che si scarica dopo
-const TABS = [['sorveglia', 'Sorveglio'], ['storico', 'Storico'], ['guida', 'Guida'], ['regole', 'Regole']]
+const TABS = [['sorveglia', 'Reale'], ['prova', 'Prova'], ['storico', 'Storico'], ['guida', 'Guida'], ['regole', 'Regole']]
+const EXIT_NAME = { stop: 'Stop', pareggio: 'Pareggio', segue: 'Seguito', scaduto: 'Scaduto' }
 const MODE = { off: 'Spento', record: 'Solo registra', real: 'Vero' }
 const short = s => s.replace(/USDT$/, '')
 const num = s => { const v = parseFloat(String(s).replace(',', '.')); return Number.isFinite(v) && v > 0 ? v : null }
@@ -44,15 +47,6 @@ function lastText(l) {
   if (!l) return 'Nessun evento finora'
   return l.type === 'range' ? `Range riconosciuto ${ago(l.t)}` : `${KINDS[l.kind].label} ${l.side > 0 ? 'long' : 'short'}, voto ${l.grade}, ${l.done ? 'finito' : ago(l.t)}`
 }
-// Prezzo in alto, dal flusso in tempo reale; avvisa se è fermo
-function Head({ price }) {
-  const p = useLivePrice(), s = useLive()
-  return <>
-    <div className="liq-head"><div><h1>BTC</h1><small>5 minuti, Bitunix</small></div><b className="price live-num">{fmtPrice(p ?? price)}</b></div>
-    {s.stale && <div className="warn bad" role="alert">Prezzo fermo da {Math.max(20, Math.round(s.age / 1000))} secondi: non fidarti di quello che vedi. Mi sto ricollegando.</div>}
-    {!s.stale && s.down && <div className="warn" role="status">Flusso in tempo reale interrotto: leggo il prezzo ogni pochi secondi e mi ricollego.</div>}
-  </>
-}
 // Situazione di adesso: range, livelli vicini, tentativi in corso, automatico, ultimo controllo
 function State({ x, d, view, levels }) {
   const live = useLive(), price = live.price ?? d.price, r = d.ranges.at(-1), i = r && rangeInfo(r), lo = r ? r.bot.lo : levels[1]?.lo, hi = r ? r.top.hi : levels[0]?.hi, pos = (price - lo) / (hi - lo)
@@ -75,7 +69,8 @@ function SignalRow({ x, onOpen }) {
     <button className="liq-sigrow" onClick={() => onOpen(x)}>
       <i className={`${x.side > 0 ? 'long' : 'short'} ${x.outcome ? 'dim' : ''}`} aria-hidden="true" />
       <span><b>{KINDS[x.kind].label}</b><small>{x.side > 0 ? 'Long' : 'Short'}, voto {x.grade} · {ago(x.at || x.t)}{x.warm ? ' · visto alla partenza' : ''}</small></span>
-      {x.outcome ? <em className={x.R > 0 ? 'up' : 'down'}>{ENDED[x.outcome].split(' ')[0]} {fmtSigned(x.R, 1)}R{x.x?.n !== undefined && x.x?.n !== null && <small>segui {fmtSigned(x.x.n, 1)}R{x.x.s !== null ? ` · stretta ${fmtSigned(x.x.s, 1)}R` : ''}{x.x.be ? '' : ' · no pareggio'}{x.x.amb || x.x.ambS ? ' · dubbio' : ''}</small>}</em> : <em className="live">attivo</em>}
+      {x.outcome && x.x && x.x.n !== null ? <em className={x.x.n > 0.02 ? 'up' : x.x.n < -0.05 ? 'down' : ''}>{EXIT_NAME[x.x.how] || 'uscito'} {fmtSigned(x.x.n, 1)}R<small>cashback {fmtSigned(x.cb, 2)}R{x.x.amb ? ' · dubbio' : ''}</small><small>vecchia uscita {fmtSigned(x.R, 1)}R</small></em>
+        : x.outcome ? <em className="muted">{x.x ? 'sto seguendo' : 'in calcolo'}<small>vecchia uscita: {ENDED[x.outcome].split(' ')[0].toLowerCase()} {fmtSigned(x.R, 1)}R</small></em> : <em className="live">attivo</em>}
     </button>
   )
 }
@@ -177,9 +172,9 @@ function AlertRules({ w, onSave, busy }) {
 
 // ---------- Storico ----------
 const agg = (rows, R) => { const c = rows.filter(x => R(x) !== null && R(x) !== undefined), s = c.reduce((a, x) => a + R(x), 0); return { n: rows.length, c: c.length, win: c.length ? c.filter(x => R(x) > 0).length / c.length * 100 : null, sum: c.length ? s : null, avg: c.length ? s / c.length : null } }
-function Stats({ rows, R, head }) {
-  const line = (name, list, k) => { const a = agg(list, R); return <tr key={k || name}><td>{name}</td><td className={a.avg > 0 ? 'up' : a.avg < 0 ? 'down' : ''}>{fmtSigned(a.avg)}</td><td className={a.sum > 0 ? 'up' : a.sum < 0 ? 'down' : ''}>{fmtSigned(a.sum, 1)}</td><td>{a.win === null ? '—' : `${Math.round(a.win)}%`}</td><td>{a.c}</td><td>{a.n}</td></tr> }
-  return <Table className="stats"><thead><tr><th>{head}</th><th>R medio</th><th>R totale</th><th>In utile</th><th>Conclusi</th><th>Segnali</th></tr></thead><tbody>
+function Stats({ rows, R, head, cash = null }) { // cash = cashback in R, a parte: non entra mai nel risultato
+  const line = (name, list, k) => { const a = agg(list, R); return <tr key={k || name}><td>{name}</td><td className={a.avg > 0 ? 'up' : a.avg < 0 ? 'down' : ''}>{fmtSigned(a.avg)}</td><td className={a.sum > 0 ? 'up' : a.sum < 0 ? 'down' : ''}>{fmtSigned(a.sum, 1)}</td><td>{a.win === null ? '—' : `${Math.round(a.win)}%`}</td>{cash ? <td>{fmtSigned(list.filter(x => R(x) !== null && R(x) !== undefined).reduce((s, x) => s + (cash(x) || 0), 0), 1)}</td> : <td>{a.c}</td>}<td>{cash ? `${a.c} su ${a.n}` : a.n}</td></tr> }
+  return <Table className="stats"><thead><tr><th>{head}</th><th>R medio</th><th>R totale</th><th>In utile</th><th>{cash ? 'Cashback' : 'Conclusi'}</th><th>{cash ? 'Conclusi' : 'Segnali'}</th></tr></thead><tbody>
     {KIND_LIST.filter(k => rows.some(x => x.kind === k)).map(k => line(KINDS[k].label, rows.filter(x => x.kind === k), k))}
     {GRADES.filter(k => rows.some(x => x.grade === k)).map(k => line(`Voto ${k}`, rows.filter(x => x.grade === k), k))}
     {line(<b>Totale</b>, rows, 'tot')}
@@ -193,7 +188,7 @@ function ExitCompare({ rows }) {
   return <>
     <h2 className="section-title">Confronto delle uscite</h2>
     <p className="note">{be} segnali su {be + no} hanno raggiunto il pareggio prima dello stop. Sotto, i {done.length} conclusi con tutte e tre le uscite, su candele da 1 minuto e al netto dei costi.</p>
-    {done.length > 0 && <Table className="stats"><thead><tr><th>Uscita</th><th>R totale</th><th>R medio</th><th>In utile</th></tr></thead><tbody>{[['b', 'Stop o target'], ['n', 'Pareggio e segui'], ['s', 'Stretta']].map(([k, n]) => <tr key={k}><td>{n}</td><td className={sum(k) > 0 ? 'up' : 'down'}>{fmtSigned(sum(k), 1)}</td><td className={sum(k) > 0 ? 'up' : 'down'}>{fmtSigned(sum(k) / done.length)}</td><td>{Math.round(win(k) / done.length * 100)}%</td></tr>)}</tbody></Table>}
+    {done.length > 0 && <Table className="stats"><thead><tr><th>Uscita</th><th>R totale</th><th>R medio</th><th>In utile</th></tr></thead><tbody>{[['n', 'Pareggio e segui'], ['b', 'Vecchia uscita (stop o target)'], ['s', 'Stretta']].map(([k, n]) => <tr key={k}><td>{n}</td><td className={sum(k) > 0 ? 'up' : 'down'}>{fmtSigned(sum(k), 1)}</td><td className={sum(k) > 0 ? 'up' : 'down'}>{fmtSigned(sum(k) / done.length)}</td><td>{Math.round(win(k) / done.length * 100)}%</td></tr>)}</tbody></Table>}
     {(amb > 0 || ambS > 0) && <p className="note">Casi dubbi, contati al peggio: {amb} con le prime due uscite, {ambS} con la stretta. In quella candela non si sa cosa è stato toccato prima.</p>}
   </>
 }
@@ -209,8 +204,8 @@ function History({ view, go }) { // solo BTC a 5 minuti; i trade chiusi su altri
     <>
       <h2 className="section-title">Segnali dell'app</h2>
       <p className="note">Solo BTC a 5 minuti. I segnali degli altri titoli restano salvati, fuori da questi conti.</p>
-      <p className="note">Risultato di ogni segnale anche se non sei entrato, in R al netto dei costi: 1R è la perdita allo stop. Se stop e target cadono nella stessa candela conta lo stop. Dopo 48 ore senza esito si chiude al prezzo di quel momento.</p>
-      {rows.length ? <Stats rows={rows} R={x => x.R} head="Comportamento e voto" /> : <div className="card empty">Ancora nessun segnale. Arrivano mentre l'app sorveglia BTC.</div>}
+      <p className="note">Risultato di ogni segnale con l'uscita «Pareggio e segui», anche se non sei entrato. In R al netto delle commissioni: 1R è la perdita allo stop. Il cashback (30%) è a parte. Candele da 1 minuto; nel dubbio conta il caso peggiore. Un segnale appena finito può restare «in calcolo» una decina di minuti.</p>
+      {rows.length ? <Stats rows={rows} R={x => x.x?.n} cash={x => x.cb} head="Comportamento e voto" /> : <div className="card empty">Ancora nessun segnale. Arrivano mentre l'app sorveglia BTC.</div>}
       {rows.length > 0 && <>
         <div className="chips" style={{ margin: '12px 0 8px' }}>{['', ...KIND_LIST].map(k => <button key={k} className={`chip ${kind === k ? 'active' : ''}`} onClick={() => setKind(k)}>{k ? KINDS[k].label : 'Tutti'}</button>)}</div>
         <div className="liq-list">{list.slice(0, n).map(x => <SignalRow key={x.id} x={x} onOpen={() => go({ sig: x.id })} />)}</div>
@@ -268,11 +263,12 @@ export default function Liquidity() {
   if (!authed && tab !== 'guida') return <Gate onOk={() => setAuthed(true)} />
   return (
     <div className="liq">
-      {!btc && <h1 className="page-title">Liquidità</h1>}
-      <div className="seg" role="tablist">{TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => go(k === 'sorveglia' ? {} : { tab: k })}>{t}</button>)}</div>
+      {!btc && tab !== 'prova' && <h1 className="page-title">Liquidità</h1>}
+      <div className="seg" role="tablist">{TABS.map(([k, t]) => <button key={k} role="tab" aria-selected={tab === k} className={`${tab === k ? 'on' : ''} ${k === 'prova' ? 'is-prova' : ''}`} onClick={() => go(k === 'sorveglia' ? {} : { tab: k })}>{t}</button>)}</div>
       {err && <div className="warn">{err}</div>}
       {tab === 'guida' && <LiqGuide open={params.get('k')} />}
       {tab !== 'guida' && !view && !err && <div className="card empty">Carico la sezione…</div>}
+      {tab === 'prova' && view && <Suspense fallback={<div className="card empty">Apro la Prova…</div>}><LiqProva view={view} /></Suspense>}
       {tab === 'storico' && view && <History view={view} go={go} />}
       {tab === 'regole' && view && <><Rules view={view} reload={reload} /><div className="card"><PushPanel /></div></>}
       {btc && view && <><Btc view={view} params={params} reload={reload} /><div className="card"><PushPanel /></div></>}

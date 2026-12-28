@@ -1,7 +1,7 @@
 // Storico di Liquidità: ogni segnale rivisto con candele da 1 minuto di Bitunix (le più fini disponibili), con l'uscita attuale
 // (stop o target), «Pareggio e segui» e la versione stretta. Risultati in wt_meta `liq:x:<id>`: { k, at, b, n, s, done }.
 // k = valori delle Regole usati: se cambiano, si ricalcola. Regole in shared/liquidity.js (replaySignal). Nessun ordine.
-import { klines } from './bitunix.js'
+import { minutes } from './minutes.js'
 import { db, q, setMeta } from './db.js'
 import { getLiqSettings, exitSlip } from './liquidity-orders.js'
 import { replaySignal, exitOf, tightOf, OUTCOME_MAX } from '../shared/liquidity.js'
@@ -9,16 +9,6 @@ import { replaySignal, exitOf, tightOf, OUTCOME_MAX } from '../shared/liquidity.
 const M1 = 60000, BEFORE = 80 * M1
 const all = async (prefix, limit) => (await q(db().from('wt_meta').select('key, value').like('key', `${prefix}%`).order('key', { ascending: false }).limit(limit))).filter(r => r.value)
 
-// candele chiuse da 1 minuto tra due orari, a pagine da 200 all'indietro
-export async function minutes(perp, from, to) {
-  let out = [], end = to
-  while (end > from) {
-    const page = (await klines(perp, '1m', 200, { endTime: end })).filter(b => b.t <= end && (!out.length || b.t < out[0].t))
-    if (!page.length) break
-    out = [...page, ...out]; end = page[0].t - 1
-  }
-  return out.filter(b => b.t >= from && b.t + M1 <= to)
-}
 export async function replaySignals({ budgetMs = 20000, limit = 400 } = {}) {
   const t0 = Date.now(), [sigs, xs, s, slip] = await Promise.all([all('liq:sig:', limit), all('liq:x:', limit * 2), getLiqSettings(), exitSlip()])
   const cfg = { exit: exitOf(s), tight: tightOf(s), slip }, k = JSON.stringify([cfg.exit, cfg.tight]), have = new Map(xs.map(r => [r.key.slice(6), r.value]))
@@ -41,12 +31,17 @@ export async function replaySignals({ budgetMs = 20000, limit = 400 } = {}) {
   }
   return out
 }
+const brief = x => ({ b: x.b.R, n: x.n.R, s: x.s.R, be: x.n.on ? true : x.n.R === null ? null : false, amb: !!(x.b.amb || x.n.amb), ambS: !!x.s.amb, how: x.n.how || null })
+export async function replayOf(ids) {
+  if (!ids.length) return {}
+  return Object.fromEntries((await q(db().from('wt_meta').select('key, value').in('key', ids.slice(0, 100).map(id => `liq:x:${id}`)))).filter(r => r.value).map(r => [r.key.slice(6), brief(r.value)]))
+}
 // per la pagina: esito compatto per segnale. be = pareggio raggiunto prima dello stop; amb = caso dubbio contato al peggio
 export async function replayMap() {
   const out = {}
   for (let i = 0; i < 5; i++) {
     const rows = await q(db().from('wt_meta').select('key, value').like('key', 'liq:x:%').order('key', { ascending: false }).range(i * 1000, i * 1000 + 999))
-    for (const { key, value: x } of rows) if (x) out[key.slice(6)] = { b: x.b.R, n: x.n.R, s: x.s.R, be: x.n.on ? true : x.n.R === null ? null : false, amb: !!(x.b.amb || x.n.amb), ambS: !!x.s.amb, how: x.n.how || null }
+    for (const { key, value: x } of rows) if (x) out[key.slice(6)] = brief(x)
     if (rows.length < 1000) break
   }
   return out

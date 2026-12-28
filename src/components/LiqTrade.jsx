@@ -111,12 +111,12 @@ function TradePanel({ symbol, tf, sig, settings, allowed, picked, setPick, phase
 }
 
 // Un segnale spiegato: esito se è finito, cosa è successo, suggerimento, prezzi e voto con i motivi
-function SignalInfo({ g, minRR, onGuide }) {
+export function SignalInfo({ g, minRR, onGuide }) {
   const K = KINDS[g.kind], end = g.outcome, advised = ['long', 'short'].includes(g.advice)
   return (
     <>
-      {end && <div className={`liq-end ${g.R > 0 ? 'good' : 'bad'}`} role="status"><b>{ENDED[end]}</b><span>{fmtSigned(g.R, 1)}R</span><small>Segnale finito{g.endT ? ` ${when(g.endT)}` : ''}: non è più un suggerimento.</small></div>}
-      <p className="body">Il prezzo {K.what}. È una mossa <b>{g.truth === 'falsa' ? 'falsa: è rientrata' : 'vera: è stata accettata'}</b>. <button className="liq-link" onClick={onGuide}>Cos'è?</button></p>
+      {end && <div className={`liq-end ${(g.x?.n ?? g.R) > 0 ? 'good' : 'bad'}`} role="status"><b>{g.x?.n != null ? 'Pareggio e segui' : ENDED[end]}</b><span>{fmtSigned(g.x?.n ?? g.R, 1)}R</span><small>{g.x?.n != null ? `Cashback a parte ${fmtSigned(g.cb)}R. Con la vecchia uscita: ${ENDED[end].toLowerCase()}, ${fmtSigned(g.R, 1)}R. ` : 'Vecchia uscita; «Pareggio e segui» è in calcolo. '}Segnale finito{g.endT ? ` ${when(g.endT)}` : ''}: non è più un suggerimento.</small></div>}
+      <p className="body">Il prezzo {K.what}. È una mossa <b>{g.truth === 'falsa' ? 'falsa: è rientrata' : 'vera: è stata accettata'}</b>. {onGuide && <button className="liq-link" onClick={onGuide}>Cos'è?</button>}</p>
       <p className={`liq-advice ${end ? 'old' : advised ? (g.side > 0 ? 'long' : 'short') : 'wait'}`}><b>{end ? `Suggeriva: ${ADVICE[g.advice].toLowerCase()}` : ADVICE[g.advice]}.</b> {g.reason[0].toUpperCase() + g.reason.slice(1)}.</p>
       {!end && !g.good && <div className="warn">Poco conveniente: R:R netto {fmtUsd(g.rr, 1)}, sotto {minRR}.</div>}
       {g.note && <div className="warn">{g.note}</div>}

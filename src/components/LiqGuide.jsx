@@ -101,7 +101,7 @@ export default function LiqGuide({ open }) {
     <div className="liq-guide">
       <nav className="chips" aria-label="Schede della guida">
         {CARDS.map(c => <a key={c.k} href={`#g-${c.k}`} className={`chip ${open === c.k ? 'active' : ''}`}>{c.t}</a>)}
-        <a href="#g-live" className="chip">Prezzo</a><a href="#g-uscita" className="chip">Uscita</a><a href="#g-auto" className="chip">Automatico</a><a href="#g-check" className="chip">Checklist</a><a href="#g-gloss" className="chip">Glossario</a>
+        <a href="#g-live" className="chip">Prezzo</a><a href="#g-uscita" className="chip">Uscita</a><a href="#g-prova" className="chip">Prova</a><a href="#g-auto" className="chip">Automatico</a><a href="#g-check" className="chip">Checklist</a><a href="#g-gloss" className="chip">Glossario</a>
       </nav>
       <div className="card"><p className="body" style={{ marginTop: 0 }}>La sezione segue solo <b>BTC a 5 minuti</b> su Bitunix, con il contesto a 1 e 4 ore.</p><p className="body" style={{ margin: 0 }}>Gli stop di tutti stanno oltre i livelli evidenti. Prima di prendere una direzione, il prezzo spesso va lì. Il metodo è uno solo: <b>aspetti che la mossa sia fatta, poi leggi la chiusura</b>. Rientra: era falsa. Resta fuori: è vera.</p></div>
       <div className="liq-cards">{CARDS.map(c => <section key={c.k} id={`g-${c.k}`} className="card liq-anchor"><h2>{c.t}</h2><CardBody c={c} /></section>)}</div>
@@ -124,6 +124,18 @@ export default function LiqGuide({ open }) {
           <li><b>Prendi in mano.</b> L'app smette di spostare lo stop, che resta su Bitunix. Succede da solo, con un avviso, se cambi la posizione direttamente su Bitunix. Se però togli lo stop, l'app lo rimette.</li>
         </ul>
         <p className="note">Il controllo gira ogni secondo, anche ad app chiusa. Se si ferma, protegge l'ultimo stop su Bitunix e ti avviso. In un movimento molto veloce lo stop può essere eseguito un po' oltre il suo prezzo. I valori si cambiano in Regole.</p>
+      </section>
+      <section id="g-prova" className="card liq-anchor">
+        <h2>Prova</h2><p className="body">Un conto finto da 2000 USDT, con i prezzi veri di BTC. È azzurra e ha la scritta PROVA sempre in vista. Non invia mai ordini.</p>
+        <ul className="list">
+          <li><b>Entri quando vuoi.</b> Long o Short, da un'idea tua o da un segnale. Scegli leva e margine; stop, perdita, commissioni e liquidazione sono già calcolati.</li>
+          <li><b>Una posizione alla volta,</b> senza target. Lo stop va al pareggio, poi segue, anche ad app chiusa.</li>
+          <li><b>Trascini lo stop.</b> Prendi la sua etichetta sul grafico, guardi quanto perderesti, poi tocchi «Sposta». Da lì è manuale. Puoi anche allontanarlo: resta segnato nello storico.</li>
+          <li><b>«Torna automatico»</b> tiene il più favorevole tra il tuo stop e quello calcolato.</li>
+          <li><b>«Chiudi ora»</b> chiude al primo tocco. Poi l'app continua a seguire quel trade, per dirti come sarebbe finito con lo stop.</li>
+          <li><b>Il cashback è a parte.</b> È il 30% delle commissioni e non entra nel saldo né nel pareggio.</li>
+        </ul>
+        <p className="note">Se il controllo si interrompe, l'app recupera dalle candele da 1 minuto e nel dubbio conta il caso peggiore. Lo slittamento è stimato: in un movimento violento quello vero può essere più alto.</p>
       </section>
       <section id="g-auto" className="card liq-anchor">
         <h2>Automatico</h2><p className="body">Tre posizioni, spento di base.</p>

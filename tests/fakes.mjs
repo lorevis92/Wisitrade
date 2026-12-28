@@ -50,7 +50,7 @@ export function fakeDb(seed = {}) {
         }
         return { data: st.returning ? out.map(x => ({ ...x })) : null, error: null }
       }
-      if (st.op === 'update') { const rows = T.filter(match); for (const r of rows) Object.assign(r, st.patch); return { data: null, error: null } }
+      if (st.op === 'update') { const rows = T.filter(match); for (const r of rows) Object.assign(r, st.patch); return { data: st.returning ? rows.map(r => ({ ...r })) : null, error: null } }
       if (st.op === 'delete') { tables[t] = T.filter(r => !match(r)); return { data: null, error: null } }
       let rows = T.filter(match).map(r => ({ ...r }))
       if (st.order) rows.sort((a, b) => (a[st.order.k] < b[st.order.k] ? -1 : a[st.order.k] > b[st.order.k] ? 1 : 0) * (st.order.asc ? 1 : -1))

@@ -109,6 +109,12 @@ export async function fundingRates() {
   return Object.fromEntries((data || []).map(f => [f.symbol, { rate: +f.fundingRate, hours: +f.fundingInterval || 8, next: +f.nextFundingTime || null }]))
 }
 
+// Funding già pagati (rate in %, prezzo di riferimento), dal più vecchio: usati solo dalla Prova di Liquidità
+export async function fundingHistory(symbol, limit = 12) {
+  const data = await getJson(`/api/v1/futures/market/get_funding_rate_history?symbol=${symbol}&limit=${limit}`)
+  return (data || []).map(x => ({ t: +x.fundingTime, rate: +x.fundingRate, mark: +x.markPrice })).filter(x => x.t > 0 && x.mark > 0 && Number.isFinite(x.rate)).sort((a, b) => a.t - b.t)
+}
+
 // Scarica tante serie in parallelo (il limite di velocità lo gestisce throttle)
 export async function many(jobs) {
   const res = await Promise.allSettled(jobs.map(j => klines(j.symbol, j.interval, j.limit)))
