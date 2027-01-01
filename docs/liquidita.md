@@ -124,6 +124,7 @@ Scheda «Prova», azzurra (`--prova`, colore usato solo lì), con la scritta PRO
 - Il tocco su un segnale (grafico, elenco, storico o notifica) apre il pannello: spiegazione, poi ordine, poi conferma. Indietro chiude una schermata alla volta.
 
 ## Notifiche
+- **Per titolo**: la riga «Notifiche» sotto i titoli (Reale e Prova) apre un interruttore per ogni titolo seguito, più «Accendi tutte» e «Spegni tutte» (`LiqAlerts.jsx`, `/api/liq/alerts`, un solo salvataggio). Spento = segnali cercati e registrati, senza notifica. Non cambia l'automatico. Ordini e posizioni avvisano sempre.
 - Si scelgono comportamenti, voto minimo, solo convenienti. Accesi di base: range riconosciuto e mossa fatta. Spenti: sweep in corso, setup annullato.
 - Una volta sola: ogni segnale ha una riga con chiave unica e si avvisa solo se l'inserimento riesce. Niente avvisi più vecchi di 6 minuti dopo un'interruzione.
 - Un solo interruttore (Liquidità o Impostazioni) per operazioni e Liquidità. All'apertura l'app controlla l'iscrizione e la rifà se è scaduta, sparita, rifiutata o creata con un'altra chiave.

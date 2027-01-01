@@ -14,6 +14,7 @@ import { useStopDue } from '../lib/quotes.js'
 import { KINDS, KIND_LIST, GRADES, LIQ_PERP, rangeInfo, exitOf } from '@shared/liquidity.js'
 import { GROUPS, groupOf, shortOf as short } from '@shared/titles.js'
 import { TitleBar, TitleSearch, TitleFilter } from '../components/LiqTitles.jsx'
+import AlertsSheet, { AlertsLine } from '../components/LiqAlerts.jsx'
 import LiqGuide from '../components/LiqGuide.jsx'
 import { LiqPanel, OpenTrades, ENDED } from '../components/LiqTrade.jsx'
 import LiqMoves from '../components/LiqMoves.jsx'
@@ -288,7 +289,7 @@ function Rules({ view, reload }) {
 
 export default function Liquidity() {
   const [params, setParams] = useSearchParams()
-  const [authed, setAuthed] = useState(() => !!load('adminCode', '')), [view, setView] = useState(null), [err, setErr] = useState(null), [find, setFind] = useState(false), [provaPos, setProvaPos] = useState([])
+  const [authed, setAuthed] = useState(() => !!load('adminCode', '')), [view, setView] = useState(null), [err, setErr] = useState(null), [find, setFind] = useState(false), [bell, setBell] = useState(false), [provaPos, setProvaPos] = useState([])
   const tab = TABS.some(x => x[0] === params.get('tab')) ? params.get('tab') : 'sorveglia', main = tab === 'sorveglia', chart = main || tab === 'prova'
   // titolo aperto: quello del segnale o dell'indirizzo, altrimenti l'ultimo guardato
   const asked = String(params.get('sig') || '').split(':')[1] || params.get('s'), symbol = /^[A-Z0-9]{2,24}$/.test(asked || '') ? asked : load('liqSym', LIQ_PERP)
@@ -309,10 +310,12 @@ export default function Liquidity() {
       {tab === 'guida' && <LiqGuide open={params.get('k')} />}
       {tab !== 'guida' && !view && !err && <div className="card empty">Carico la sezione…</div>}
       {chart && view && <TitleBar list={view.list} symbol={symbol} marks={marks} onPick={pick} onSearch={() => setFind(true)} />}
+      {chart && view?.list.length > 0 && <AlertsLine list={view.list} onOpen={() => setBell(true)} />}
       {tab === 'prova' && view && <Suspense fallback={<div className="card empty">Apro la Prova…</div>}><LiqProva view={view} symbol={symbol} onTitle={pick} onPositions={setProvaPos} /></Suspense>}
       {tab === 'storico' && view && <History view={view} go={go} />}
       {tab === 'regole' && view && <><Rules view={view} reload={reload} /><div className="card"><PushPanel /></div></>}
       {main && view && <><Title key={symbol} view={view} symbol={symbol} params={params} reload={reload} onTitle={pick} /><div className="card"><PushPanel /></div></>}
+      {bell && view && <AlertsSheet list={view.list} onClose={() => setBell(false)} reload={reload} />}
       {find && view && <TitleSearch view={view} symbol={symbol} onPick={pick} onClose={() => setFind(false)} reload={reload} />}
     </div>
   )

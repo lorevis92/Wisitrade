@@ -336,6 +336,14 @@ export async function setWatch(perp, watch) {
   await setMeta(WATCH, all)
   return { watch: all[perp] || null }
 }
+// Notifiche accese o spente su più titoli insieme, con un solo salvataggio: { TITOLO: true | false }. Non tocca filtri, disegni, sorveglianza né automatico
+export async function setAlerts(x) {
+  const on = Object.entries(x && typeof x === 'object' ? x : {}).filter(([, v]) => typeof v === 'boolean'), all = await getWatch()
+  if (!on.length) throw new LiqError('Nessun titolo da cambiare')
+  for (const [perp, alerts] of on) if (Object.hasOwn(all, perp)) all[perp] = { ...all[perp], alerts } // i titoli non seguiti non si aggiungono
+  await setMeta(WATCH, all)
+  return { alerts: Object.fromEntries(Object.entries(all).map(([k, w]) => [k, w.alerts])) }
+}
 // valori dell'uscita salvati, applicati anche alle posizioni aperte (Reale e Prova): solo se Lorenzo lo conferma in Regole
 export async function applyExit() {
   const rule = exitOf(await getLiqSettings()), [live, paper] = await Promise.all([ruleTrades(rule), rulePaper(rule)])
