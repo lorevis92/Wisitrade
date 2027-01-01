@@ -1,5 +1,5 @@
 // Notifiche per titolo: un interruttore per ogni titolo seguito, tutti in un posto solo. Spegnere un titolo ferma solo le notifiche dei suoi segnali:
-// l'app continua a cercarli e a registrarli. Posizioni e ordini avvisano sempre. I filtri (voto, comportamenti) restano in «Avvisi per…» di ogni titolo.
+// l'app continua a cercarli e a registrarli. Posizioni e ordini avvisano sempre. I filtri (voto, comportamenti) stanno in «Notifiche di…» di ogni titolo (LiqNotices.jsx).
 import { useRef, useState } from 'react'
 import { useApp } from '../App.jsx'
 import Sheet from './Sheet.jsx'
@@ -26,7 +26,7 @@ export default function AlertsSheet({ list, onClose, reload }) {
       {err && <div className="warn bad" role="alert">{err}</div>}
       <div className="btns"><button className="btn ghost" disabled={n === list.length} onClick={() => all(true)}>Accendi tutte</button><button className="btn ghost" disabled={!n} onClick={() => all(false)}>Spegni tutte</button></div>
       <div className="liq-alertlist">{list.map(x => <label className="toggle" key={x.symbol}><span>{shortOf(x.symbol)}<div className="note">{on(x) ? how(x) : 'segnali solo registrati'}</div></span><input type="checkbox" checked={on(x)} onChange={() => save({ [x.symbol]: !on(x) })} /></label>)}</div>
-      <p className="note">Vale per i segnali, su tutti i tuoi dispositivi. Le notifiche di ordini e posizioni aperte arrivano sempre. Voto minimo e tipi di segnale si cambiano in «Avvisi per…», sotto il grafico di ogni titolo.</p>
+      <p className="note">Vale per i segnali, su tutti i tuoi dispositivi. Le notifiche di ordini e posizioni aperte arrivano sempre. Voto e tipi di segnale si scelgono in «Notifiche di…», sotto i segnali di ogni titolo.</p>
     </Sheet>
   )
 }

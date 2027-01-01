@@ -15,6 +15,7 @@ import { KINDS, KIND_LIST, GRADES, LIQ_PERP, rangeInfo, exitOf } from '@shared/l
 import { GROUPS, groupOf, shortOf as short } from '@shared/titles.js'
 import { TitleBar, TitleSearch, TitleFilter } from '../components/LiqTitles.jsx'
 import AlertsSheet, { AlertsLine } from '../components/LiqAlerts.jsx'
+import LiqNotices, { mutedText } from '../components/LiqNotices.jsx'
 import LiqGuide from '../components/LiqGuide.jsx'
 import { LiqPanel, OpenTrades, ENDED } from '../components/LiqTrade.jsx'
 import LiqMoves from '../components/LiqMoves.jsx'
@@ -74,7 +75,7 @@ function SignalRow({ x, onOpen, title = false }) {
   return (
     <button className="liq-sigrow" onClick={() => onOpen(x)}>
       <i className={`${x.side > 0 ? 'long' : 'short'} ${x.outcome ? 'dim' : ''}`} aria-hidden="true" />
-      <span><b>{title && `${short(x.symbol)}, `}{title ? KINDS[x.kind].label.toLowerCase() : KINDS[x.kind].label}</b><small>{x.side > 0 ? 'Long' : 'Short'}, voto {x.grade} · {ago(x.at || x.t)}{x.warm ? ' · visto alla partenza' : ''}</small></span>
+      <span><b>{title && `${short(x.symbol)}, `}{title ? KINDS[x.kind].label.toLowerCase() : KINDS[x.kind].label}</b><small>{x.side > 0 ? 'Long' : 'Short'}, voto {x.grade} · {ago(x.at || x.t)}{x.warm ? ' · visto alla partenza' : ''}</small>{mutedText(x) && <small>{mutedText(x)}</small>}</span>
       {x.outcome && x.x && x.x.n !== null ? <em className={x.x.n > 0.02 ? 'up' : x.x.n < -0.05 ? 'down' : ''}>{EXIT_NAME[x.x.how] || 'uscito'} {fmtSigned(x.x.n, 1)}R<small>cashback {fmtSigned(x.cb, 2)}R{x.x.amb ? ' · dubbio' : ''}</small><small>vecchia uscita {fmtSigned(x.R, 1)}R</small></em>
         : x.outcome ? <em className="muted">{x.x ? 'sto seguendo' : 'in calcolo'}<small>vecchia uscita: {ENDED[x.outcome].split(' ')[0].toLowerCase()} {fmtSigned(x.R, 1)}R</small></em> : <em className="live">attivo</em>}
     </button>
@@ -147,6 +148,7 @@ function Title({ view, symbol, params, reload, onTitle }) {
         <h2 className="section-title">Segnali attivi</h2>
         {act.length ? <div className="liq-list">{act.map(x => <SignalRow key={keyOf(x)} x={x} onOpen={open} />)}</div> : <p className="note">{w ? '' : 'Non segui questo titolo: tocca «Segui» per registrare i segnali e ricevere avvisi. '}Nessun segnale attivo. Le mosse compaiono qui dopo la candela di conferma e finiscono in Passati quando toccano stop o target.</p>}
         {past.length > 0 && <details className="fold"><summary>Passati <small>{past.length}</small></summary><div className="liq-list">{past.map(x => <SignalRow key={keyOf(x)} x={x} onOpen={open} />)}</div></details>}
+        {x.watch && <LiqNotices symbol={symbol} watch={x.watch} usa={d.usa} auto={view.auto?.mode} last={d.signals[0]?.id} reload={reload} onStop={() => setWatch(null)} />}
         <AutoCard view={view} reload={reload} />
         {w && <details className="fold" open={!!draft || undefined}><summary>I tuoi disegni {manual.length > 0 && <small>{manual.length}</small>}</summary>
           <div className="chips">
@@ -161,27 +163,9 @@ function Title({ view, symbol, params, reload, onTitle }) {
           </>}
           <p className="note">Range e livelli tuoi si sorvegliano con le stesse regole di quelli trovati dall'app.</p>
         </details>}
-        {w && <AlertRules w={w} name={short(symbol)} usa={d.usa} busy={busy} onSave={setWatch} />}
       </>}
       {panel && d && <LiqPanel key={panel.n} symbol={symbol} tf={d.tf} sig={sig} start={panel.start} settings={view.settings} allowed={view.allowed} blocked={d.blocked} pick={pick} setPick={setPick} picked={picked} onPlan={setPlan} onDone={() => { reload(); fetchIt() }} onClose={close} />}
     </>
-  )
-}
-function AlertRules({ w, name, usa, onSave, busy }) {
-  const [ask, setAsk] = useState(false)
-  const T = (k, t, n) => <label className="toggle" key={k}><span>{t}{n && <div className="note">{n}</div>}</span><input type="checkbox" checked={w[k]} disabled={busy || (k !== 'alerts' && !w.alerts)} onChange={() => onSave({ [k]: !w[k] })} /></label>
-  return (
-    <details className="fold"><summary>Avvisi per {name} <small>{w.alerts ? 'accesi' : 'spenti'}</small></summary>
-      {T('alerts', 'Avvisami')}
-      <div className="note" style={{ margin: '6px 0' }}>Comportamenti</div>
-      <div className="chips">{KIND_LIST.map(k => <button key={k} className={`chip ${w.kinds.includes(k) ? 'active' : ''}`} aria-pressed={w.kinds.includes(k)} disabled={busy || !w.alerts} onClick={() => onSave({ kinds: w.kinds.includes(k) ? w.kinds.filter(x => x !== k) : [...w.kinds, k] })}>{KINDS[k].label}</button>)}</div>
-      <div className="note" style={{ margin: '10px 0 6px' }}>Voto minimo</div>
-      <div className="seg small">{GRADES.map(x => <button key={x} className={w.minGrade === x ? 'on' : ''} disabled={busy || !w.alerts} onClick={() => onSave({ minGrade: x })}>{x === 'A' ? 'solo A' : x === 'B' ? 'A e B' : 'tutti'}</button>)}</div>
-      {T('onlyGood', 'Solo quelli convenienti', 'Niente avvisi se la strada fino al target è sotto il minimo scelto nelle Regole.')}
-      {T('range', 'Range riconosciuto')}{T('sweep', 'Sweep in corso, aspetto la conferma')}{T('cancel', 'Setup annullato')}
-      {usa && T('closed', 'Anche a borsa USA chiusa', 'Ci sono pochi scambi: di base i segnali si registrano senza notifica.')}
-      {ask ? <><p className="note">I segnali già registrati restano. Perdi avvisi e disegni di {name}.</p><div className="btns"><button className="btn ghost" disabled={busy} onClick={() => setAsk(false)}>No</button><button className="btn ghost" disabled={busy} onClick={() => { setAsk(false); onSave(null) }}>Sì, smetti</button></div></> : <button className="btn ghost" style={{ marginTop: 12 }} disabled={busy} onClick={() => setAsk(true)}>Smetti di seguire {name}</button>}
-    </details>
   )
 }
 
@@ -311,7 +295,7 @@ export default function Liquidity() {
       {tab !== 'guida' && !view && !err && <div className="card empty">Carico la sezione…</div>}
       {chart && view && <TitleBar list={view.list} symbol={symbol} marks={marks} onPick={pick} onSearch={() => setFind(true)} />}
       {chart && view?.list.length > 0 && <AlertsLine list={view.list} onOpen={() => setBell(true)} />}
-      {tab === 'prova' && view && <Suspense fallback={<div className="card empty">Apro la Prova…</div>}><LiqProva view={view} symbol={symbol} onTitle={pick} onPositions={setProvaPos} /></Suspense>}
+      {tab === 'prova' && view && <Suspense fallback={<div className="card empty">Apro la Prova…</div>}><LiqProva view={view} symbol={symbol} onTitle={pick} onPositions={setProvaPos} reload={reload} /></Suspense>}
       {tab === 'storico' && view && <History view={view} go={go} />}
       {tab === 'regole' && view && <><Rules view={view} reload={reload} /><div className="card"><PushPanel /></div></>}
       {main && view && <><Title key={symbol} view={view} symbol={symbol} params={params} reload={reload} onTitle={pick} /><div className="card"><PushPanel /></div></>}

@@ -119,7 +119,7 @@ export default function LiqGuide({ open }) {
         <ul className="list">
           <li><b>Segui.</b> L'app cerca i segnali solo sui titoli seguiti. Cercane altri con «Cerca titoli», sopra il grafico.</li>
           <li><b>Il puntino</b> accanto al nome dice che c'è un segnale attivo. Long o Short sotto il nome dice che hai una posizione aperta.</li>
-          <li><b>Notifiche.</b> Di base solo i voti A e B. Più segnali nello stesso minuto arrivano in una notifica sola. Per scegliere i titoli che ti avvisano tocca «Notifiche», sotto l'elenco dei titoli. Voto e tipi di segnale si cambiano in «Avvisi per…».</li>
+          <li><b>Notifiche.</b> Di base solo i voti A e B. Più segnali nello stesso minuto arrivano in una notifica sola. Per scegliere i titoli che ti avvisano tocca «Notifiche», sotto l'elenco dei titoli. Quali segnali avvisano si sceglie in «Notifiche di…», sotto i segnali di ogni titolo: per ogni scelta vedi quanti ne avresti ricevuti negli ultimi 7 giorni. Se un segnale non ha avvisato, accanto c'è scritto perché.</li>
           <li><b>Azioni a borsa USA chiusa.</b> Su Bitunix si scambiano lo stesso, ma poco. I segnali si registrano senza notifica, se non la accendi.</li>
         </ul>
       </section>

@@ -23,7 +23,7 @@ import { adapter, adapterOf } from '../server/exchanges/index.js'
 import { EX_LIST, DEFAULT_EX, ACCOUNT_KEYS, isEx, liveKey, kindOf, exOf, isAccount, acctName, exName, exSuffix, prepDay } from '../shared/venues.js'
 import { skipKey, brakeKey } from '../server/strategy.js'
 import { cmpKey } from '../server/compare.js'
-import { runLiquidity, strategyHours, liqView, liqChart, liqTitles, liqPrice, signalHistory, setWatch, setAlerts, applyExit, saveLiqSettings } from '../server/liquidity.js'
+import { runLiquidity, strategyHours, liqView, liqChart, liqTitles, liqPrice, signalHistory, setWatch, setAlerts, notices, applyExit, saveLiqSettings } from '../server/liquidity.js'
 import { runPaper, paperView, paperPlan, paperTrades, openPaper, movePaper, checkPaper, autoPaper, closePaper, resetPaper } from '../server/liquidity-paper.js'
 import { preview, openTrade, closeTrade, moveTrade, setHand } from '../server/liquidity-orders.js'
 import { runFollow } from '../server/liquidity-follow.js'
@@ -313,6 +313,7 @@ async function liqRoute(m, path, body, url) {
     if (path === '/liq/view') { const v = await liqView(); if (v.follow && !v.follow.fresh) followLiq(); return v }
     if (path === '/liq/chart') return liqChart(sym, url.searchParams.get('sig'))
     if (path === '/liq/titles') return liqTitles()
+    if (path === '/liq/notices') return notices(sym)
     if (path === '/liq/price') return liqPrice(sym)
     if (path === '/liq/signals') { const [signals, auto] = await Promise.all([signalHistory(), autoHistory()]); return { signals, auto } }
     if (path === '/liq/auto') return autoInfo()

@@ -619,4 +619,6 @@ export function cleanWatch(x = {}, old0 = {}) {
 export const autoWants = (s, g) => (!s.autoPerps || s.autoPerps.includes(g.symbol)) && s.autoKinds.includes(g.kind) && gradeAtLeast(g.grade, s.autoGrade) && (!s.autoGood || g.good)
   && (g.advice === (g.side > 0 ? 'long' : 'short') || (g.advice === 'fuori' && (!s.autoGood || s.autoGrade === 'C')))
 // shut = azione USA a borsa chiusa
-export const wantsSignal = (w, sg, shut = false) => !!w?.alerts && (!shut || w.closed) && w.kinds.includes(sg.kind) && gradeAtLeast(sg.grade, w.minGrade) && (!w.onlyGood || sg.good)
+// Perché un segnale non avvisa: elenco vuoto = avvisa. Gli stessi motivi si salvano nel segnale (`nt`) e si vedono nella pagina
+export const muteWhy = (w, sg, shut = false) => (!w ? ['off'] : [!w.alerts && 'off', shut && !w.closed && 'chiusa', !w.kinds.includes(sg.kind) && 'tipo', !gradeAtLeast(sg.grade, w.minGrade) && 'voto', w.onlyGood && !sg.good && 'rr'].filter(Boolean))
+export const wantsSignal = (w, sg, shut = false) => !muteWhy(w, sg, shut).length

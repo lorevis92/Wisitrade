@@ -16,6 +16,7 @@ import Table from './Table.jsx'
 import PushPanel from './PushPanel.jsx'
 import { SignalInfo, SignalMini } from './LiqTrade.jsx'
 import { TitleFilter } from './LiqTitles.jsx'
+import LiqNotices, { mutedText } from './LiqNotices.jsx'
 import LiqMoves, { lagText, closeLag } from './LiqMoves.jsx'
 import ProvaCurve from './ProvaCurve.jsx'
 const LiqChart = lazy(() => import('./LiqChart.jsx'))
@@ -152,7 +153,7 @@ function History({ v, data, run, setRun, onTrade, onReset }) {
   )
 }
 
-export default function LiqProva({ view, symbol, onTitle, onPositions }) {
+export default function LiqProva({ view, symbol, onTitle, onPositions, reload }) {
   const [v, setV] = useState(null), [d0, setD] = useState(null), [err, setErr] = useState(null), [busy, setBusy] = useState(false), [msg, setMsg] = useState(null)
   const [panel, setPanel] = useState(null) // { k: 'order'|'segnale'|'trade'|'reset', side, sig, t }
   const [plan, setPlan] = useState(null), [perr, setPerr] = useState(null), [quote, setQuote] = useState(null), [pend, setPend] = useState(null)
@@ -246,7 +247,8 @@ export default function LiqProva({ view, symbol, onTitle, onPositions }) {
       {list.length > 1 && <><h2 className="section-title">Posizioni aperte</h2>{all}</>}
       {pos && <Position key={pos.id} v={v} t={pos} busy={busy} onMove={setPend} onAuto={() => run1('/api/liq/prova/auto', { id: pos.id }, r => r.pos && put(r.pos))} />}
       <h2 className="section-title">Segnali attivi</h2>
-      {act.length ? <div className="liq-list">{act.map(x => <button className="liq-sigrow" key={x.id || `${x.t}${x.kind}${x.side}`} onClick={() => setPanel({ k: 'segnale', sig: x, n: Date.now() })}><i className={x.side > 0 ? 'long' : 'short'} aria-hidden="true" /><span><b>{KINDS[x.kind].label}</b><small>{sideName(x.side)}, voto {x.grade} · {when(x.at || x.t)}</small></span><em className="live">attivo</em></button>)}</div> : <p className="note">Nessun segnale attivo. Puoi entrare lo stesso con Long e Short.</p>}
+      {act.length ? <div className="liq-list">{act.map(x => <button className="liq-sigrow" key={x.id || `${x.t}${x.kind}${x.side}`} onClick={() => setPanel({ k: 'segnale', sig: x, n: Date.now() })}><i className={x.side > 0 ? 'long' : 'short'} aria-hidden="true" /><span><b>{KINDS[x.kind].label}</b><small>{sideName(x.side)}, voto {x.grade} · {when(x.at || x.t)}</small>{mutedText(x) && <small>{mutedText(x)}</small>}</span><em className="live">attivo</em></button>)}</div> : <p className="note">Nessun segnale attivo. Puoi entrare lo stesso con Long e Short.</p>}
+      {d && row?.watch && <LiqNotices symbol={symbol} watch={row.watch} usa={row.usa} auto={view.auto?.mode} last={d.signals[0]?.id} reload={reload} />}
       {v && <History v={v} data={hist} run={run} setRun={r => { setHist(null); setRun(r) }} onTrade={t => setPanel({ k: 'trade', t })} onReset={() => setPanel({ k: 'reset' })} />}
       <div className="card"><PushPanel /></div>
 

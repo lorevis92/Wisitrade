@@ -17,12 +17,13 @@ import { ASSET_MAP } from '../shared/assets.js'
 import { isTradingDay } from '../shared/opening.js'
 import { STARTERS, GROUPS, groupOf, nameOf, isShut, isUsa } from '../shared/titles.js'
 import { getPairs } from './pairs.js'
-import { advance, atrOf, cleanWatch, cleanLiqSettings, followOutcome, settleSignal, wantsSignal, cashbackR, exitOf, rangeInfo, inScope, LIQ_TF, TF_MS, KINDS, ADVICE, WATCH_DEFAULTS } from '../shared/liquidity.js'
+import { advance, atrOf, cleanWatch, cleanLiqSettings, followOutcome, settleSignal, muteWhy, cashbackR, exitOf, rangeInfo, inScope, LIQ_TF, TF_MS, KINDS, ADVICE, WATCH_DEFAULTS } from '../shared/liquidity.js'
 import { D as O, guard, tradesView, ruleTrades, getLiqSettings, apiBlocked, ordersAllowed, exitSlip, LiqError } from './liquidity-orders.js'
 
 export const MAX_WATCH = 40
 const WATCH = 'liq:watch', LIST = 'liq:list', STATE = 'liq:state:', SIG = 'liq:sig:', LOCK = 'liq:lock'
 const BARS = 400
+const LATE = 6 * 60000 // niente avvisi vecchi dopo un'interruzione
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const short = p => p.replace(/USDT$/, '')
 const isStock = perp => perp !== 'BTCUSDT' && !!ASSET_MAP[short(perp)]
@@ -96,6 +97,7 @@ export async function refresh(perp, w, { minRR, now = Date.now() }) {
   const open = await outcomes(row?.open, d.bars, w.tf)
   for (const s of r.signals.filter(x => !x.warm)) {
     const id = `${s.t + TF_MS[w.tf]}:${perp}:${s.kind}`, sg = { ...s, id, symbol: perp, tf: w.tf, at: s.t + TF_MS[w.tf], outcome: null, R: null }
+    sg.nt = [...muteWhy(w, sg, isShut(perp, sg.at)), ...(Date.now() - sg.at < LATE ? [] : ['tardi'])] // motivi per cui non avvisa; vuoto = avvisa
     delete sg.warm
     // la riga ha una chiave unica: se un altro giro l'ha già scritta non si avvisa due volte
     if ((await db().from('wt_meta').insert({ key: SIG + id, value: sg })).error) continue
@@ -209,14 +211,17 @@ async function cycle({ budgetMs = 45000 } = {}) {
           out.done++; out.signals += r.fresh.length
           // automatico: prima degli avvisi, che non lo devono far aspettare
           for (const x of r.fresh) try { const a = await asLiq('pos', () => autoSignal(x, { shut: isShut(perp, x.at) && !w.closed })); if (a) (out.auto ||= []).push(`${short(perp)} ${a.result}${a.why ? `: ${a.why}` : ''}`) } catch (e) { out.errors.push(`automatico ${perp}: ${e.message}`) }
-          const ok = t => Date.now() - (t + TF_MS[w.tf]) < 6 * 60000 // niente avvisi vecchi dopo un'interruzione
-          news.push(...r.fresh.filter(x => wantsSignal(w, x, isShut(perp, x.at)) && ok(x.t)))
+          const ok = t => Date.now() - (t + TF_MS[w.tf]) < LATE
+          news.push(...r.fresh.filter(x => !x.nt.length))
           if (w.alerts && (w.closed || !isShut(perp))) for (const x of r.infos) if (ok(x.t) && ((x.type === 'range' && w.range) || (x.type === 'sweep' && w.sweep) || (x.type === 'annullato' && w.cancel))) infos.push(infoPayload(perp, x, w.tf))
         } catch (e) { out.errors.push(`${perp}: ${e.message}`); await getMeta(STATE + perp).then(x => setMeta(STATE + perp, { ...(x || {}), at: Date.now(), err: e.message })).catch(() => {}) } // stato riletto: quello di inizio giro può essere già superato
       }
     }
     await Promise.all([worker(), worker(), worker()])
-    await pushAll([...groupSignals(news, { minRR: s.minRR, blocked }), ...groupInfos(infos)])
+    const sent = await pushAll(groupSignals(news, { minRR: s.minRR, blocked }))
+    // nessun dispositivo iscritto o invio fallito su tutti: resta scritto nel segnale
+    if (news.length && !sent?.sent) for (const g of news) { const x = await getMeta(SIG + g.id).catch(() => null); if (x) await setMeta(SIG + g.id, { ...x, nt: ['invio'] }).catch(() => {}) }
+    await pushAll(groupInfos(infos))
     out.left = queue.length
     try { out.settled = await settleByPrice(watch) } catch (e) { out.errors.push(`esiti: ${e.message}`) }
     try { const a = await autoTick(); if (a.errors) out.errors.push(...a.errors) } catch (e) { out.errors.push(`automatico: ${e.message}`) }
@@ -305,8 +310,14 @@ export async function liqChart(symbol, sigId = null) {
 export async function listSignals(limit, perp) {
   return (await q(db().from('wt_meta').select('value').like('key', `${SIG}%:${perp}:%`).order('key', { ascending: false }).limit(limit))).map(r => r.value).filter(inScope)
 }
+// Segnali di un titolo negli ultimi 7 giorni, in breve: la pagina conta quanti avviserebbero con ogni scelta
+export async function notices(perp) {
+  await known(perp)
+  const from = Date.now() - 7 * 86400000
+  return { days: 7, rows: (await listSignals(500, perp)).filter(g => g.at >= from).map(({ at, kind, grade, good }) => ({ at, kind, grade, good })) }
+}
 // Storico di tutti i titoli a 5 minuti in forma leggera per elenco e statistiche (fino a 5000 segnali, i più recenti)
-const LIGHT = ['id', 'symbol', 'kind', 'side', 'grade', 'at', 'tf', 'rr', 'outcome', 'R', 'advice', 'good', 'truth']
+const LIGHT = ['id', 'symbol', 'kind', 'side', 'grade', 'at', 'tf', 'rr', 'outcome', 'R', 'advice', 'good', 'truth', 'nt']
 const FOLLOW = ['t', 'entry', 'stop', 'targets', 'checkedT'] // servono solo a capire se un segnale aperto è già finito
 export async function signalHistory() {
   const out = [], cols = ['key', ...[...LIGHT, ...FOLLOW].map(k => `${k}:value->${k}`)].join(', ')
